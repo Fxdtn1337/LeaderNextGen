@@ -139,18 +139,6 @@ vec3 milkyWay(vec3 dir, float time, float strength) {
          + nightStars(dir) * (0.74 + 0.11 * sin(time * 0.55 + 46.0 * dir.x + 27.0 * dir.z));
 }
 
-vec3 monolithSky(vec3 dir, float time, float strength) {
-    // A low, broken band of cloud with a dim horizon and clear starlight above it.
-    vec2 p = cloudPlane(dir, 0.38, 180.0) * vec2(3.1, 4.3) + time * vec2(0.009, -0.004);
-    float layer = fbm(p);
-    float edge = fbm(p * 2.6 + layer * 0.8 + 17.0);
-    float cover = smoothstep(0.47, 0.73, layer + 0.17 * edge - 0.38 * dir.y);
-    vec3 base = mix(vec3(0.215, 0.279, 0.426), vec3(0.095, 0.135, 0.25), smoothstep(0.2, 1.0, dir.y));
-    vec3 cloud = mix(vec3(0.078, 0.080, 0.145), vec3(0.28, 0.31, 0.465), edge);
-    vec3 stars = nightStars(dir) * (1.0 - cover) * (0.68 + 0.09 * sin(0.65 * time + dir.z * 95.0));
-    return mix(base, cloud, strength * cover) + strength * (stars + (layer - 0.5) * vec3(0.12, 0.13, 0.18));
-}
-
 void main() {
     vec3 dir = normalize(skyDirection);
     if (dir.y < 0.0) {
@@ -165,8 +153,7 @@ void main() {
     if (preset == 0) color = storm(dir, time, strength);
     else if (preset == 1) color = aurora(dir, time, strength);
     else if (preset == 2) color = sunset(dir, time, strength);
-    else if (preset == 3) color = milkyWay(dir, time, strength);
-    else color = monolithSky(dir, time, strength);
+    else color = milkyWay(dir, time, strength);
 
     float haze = smoothstep(0.0, preset == 0 ? 0.25 : 0.16, dir.y);
     fragColor = vec4(mix(HorizonColor.rgb, clamp(color, 0.0, 1.0), haze), 1.0);

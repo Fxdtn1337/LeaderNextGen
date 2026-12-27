@@ -254,82 +254,35 @@ public final class InventoryUtils {
     }
 
     public static float getSwordDamage(ItemStack stack) {
-        if (stack == null || stack.isEmpty() || !(stack.is(net.minecraft.tags.ItemTags.SWORDS))) {
-            return 0;
-        }
-
-        float valence = 0;
-        var comp = stack.getComponents().get(DataComponents.ATTRIBUTE_MODIFIERS);
-
-        if (comp != null) {
-            double add = 0;
-            double addBase = 0;
-            double addTotal = 0;
-
-            for (var entry : comp.modifiers()) {
-                if (entry.slot() == EquipmentSlotGroup.MAINHAND && entry.attribute().is(Attributes.ATTACK_DAMAGE)) {
-                    switch (entry.modifier().operation()) {
-                        case ADD_VALUE -> add += entry.modifier().amount();
-                        case ADD_MULTIPLIED_BASE -> addBase += entry.modifier().amount();
-                        case ADD_MULTIPLIED_TOTAL -> addTotal += entry.modifier().amount();
-                    }
-                }
-            }
-
-            valence += (float) ((add * (1 + addBase)) * (1 + addTotal));
-        }
-
-        valence += sharpnessBonus(stack);
-
-        return valence;
+        return stack != null && stack.is(ItemTags.SWORDS) ? getWeaponDamage(stack) : 0F;
     }
 
     public static float sharpnessBonus(ItemStack stack) {
         if (stack == null || stack.isEmpty()) return 0F;
-
         return getEnchantLevel(stack, Enchantments.SHARPNESS) * SHARPNESS_PER_LEVEL;
     }
 
     public static float getAttackDamage(ItemStack stack) {
-        if (stack == null || stack.isEmpty()) {
-            return 0f;
-        }
-
-        float damage = 0f;
-
-        var attrComp = stack.getComponents().get(DataComponents.ATTRIBUTE_MODIFIERS);
-        if (attrComp != null) {
-            for (var entry : attrComp.modifiers()) {
-                if (entry.slot() == EquipmentSlotGroup.MAINHAND && entry.attribute().is(Attributes.ATTACK_DAMAGE)) {
-
-                    var mod = entry.modifier();
-                    switch (mod.operation()) {
-                        case ADD_VALUE -> damage += mod.amount();
-                        case ADD_MULTIPLIED_BASE -> damage += mod.amount();
-                        case ADD_MULTIPLIED_TOTAL -> damage += mod.amount();
-                    }
-                }
-            }
-        }
-
-        damage += sharpnessBonus(stack);
-
-        return damage;
+        return getWeaponDamage(stack);
     }
 
+    // Compare the 1.8 item modifier, omitting the player's shared base damage.
+    // Modern axes and shovels have different attributes even on legacy servers.
     public static float getWeaponDamage(ItemStack stack) {
-        if (stack == null || stack.isEmpty()) {
-            return 0F;
-        }
-
-        float damage = attributeDamage(stack);
-        if (damage <= 0F) {
-            damage = fallbackDamage(stack);
-        }
-
-        damage += sharpnessBonus(stack);
-
-        return damage;
+        if (stack == null || stack.isEmpty()) return 0F;
+        Item item = stack.getItem();
+        float base;
+        if (item == Items.DIAMOND_SWORD) base = 7;
+        else if (item == Items.IRON_SWORD || item == Items.DIAMOND_AXE) base = 6;
+        else if (item == Items.STONE_SWORD || item == Items.IRON_AXE || item == Items.DIAMOND_PICKAXE) base = 5;
+        else if (item == Items.WOODEN_SWORD || item == Items.GOLDEN_SWORD || item == Items.STONE_AXE
+                || item == Items.IRON_PICKAXE || item == Items.DIAMOND_SHOVEL) base = 4;
+        else if (item == Items.WOODEN_AXE || item == Items.GOLDEN_AXE || item == Items.STONE_PICKAXE
+                || item == Items.IRON_SHOVEL) base = 3;
+        else if (item == Items.WOODEN_PICKAXE || item == Items.GOLDEN_PICKAXE || item == Items.STONE_SHOVEL) base = 2;
+        else if (item == Items.WOODEN_SHOVEL || item == Items.GOLDEN_SHOVEL) base = 1;
+        else base = attributeDamage(stack);
+        return base + sharpnessBonus(stack);
     }
 
     private static float attributeDamage(ItemStack stack) {
@@ -357,31 +310,9 @@ public final class InventoryUtils {
         return (float) ((add * (1 + addBase)) * (1 + addTotal));
     }
 
-    private static float fallbackDamage(ItemStack stack) {
-        var key = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem());
-        if (key == null) return 0F;
-
-        String id = key.getPath();
-
-        if (id.contains("netherite")) return 8F;
-        if (id.contains("diamond")) return 7F;
-        if (id.contains("iron")) return 6F;
-        if (id.contains("stone")) return 5F;
-        if (id.contains("golden") || id.contains("wooden")) return 4F;
-
-        return 0F;
-    }
-
     public static float getWeaponScore(ItemStack stack) {
-        if (stack == null || stack.isEmpty()) return 0F;
-        if (!stack.is(ItemTags.SWORDS) && !stack.is(ItemTags.AXES)) return 0F;
-
-        float score = getWeaponDamage(stack);
-        score += getEnchantLevel(stack, Enchantments.FIRE_ASPECT) * 0.5F;
-        score += stack.getMaxDamage() * 0.0005F;
-
-        // 属性/材质都读不出来时给个保底，避免整把武器被判成 0 分而永远不捡
-        return Math.max(score, 1.0F);
+        if (stack == null || stack.isEmpty() || !stack.is(ItemTags.SWORDS) && !stack.is(ItemTags.AXES)) return 0F;
+        return getWeaponDamage(stack);
     }
 
     public static float getBestSwordWeaponScore() {
@@ -409,15 +340,7 @@ public final class InventoryUtils {
     }
 
     public static float getAxeScore(ItemStack stack) {
-        float valence = getToolScore(stack);
-
-        if (ItemUtils.isGodItem(stack)) {
-            return valence * 1000;
-        }
-
-        valence += sharpnessBonus(stack);
-
-        return valence;
+        return stack != null && stack.is(ItemTags.AXES) ? getWeaponDamage(stack) : 0F;
     }
 
     public static float getToolScore(ItemStack stack) {

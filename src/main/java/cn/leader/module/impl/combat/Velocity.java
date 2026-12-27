@@ -62,7 +62,7 @@ public class Velocity extends Module implements IncomingPacketGate.Interceptor {
             () -> this.mode.is("Modify"));
     private final NumberValue vertical = new NumberValue("Vertical", 0, 0, 100, 1,
             () -> this.mode.is("Modify"));
-    private final NumberValue delayApply = new NumberValue("Delay", 0, 0, 20, 1,
+    private final NumberValue delayApply = new NumberValue("Apply Delay", 0, 0, 20, 1,
             () -> this.mode.is("Modify"));
     private final NumberValue chance = new NumberValue("Chance", 100, 0, 100, 1,
             () -> this.mode.is("Modify"));

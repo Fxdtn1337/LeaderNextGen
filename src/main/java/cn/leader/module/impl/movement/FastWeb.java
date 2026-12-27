@@ -11,7 +11,7 @@ import cn.leader.util.player.MovementUtil;
 
 public class FastWeb extends Module {
     public final ModeValue mode = new ModeValue("Mode", "Vanilla", "Vanilla", "Motion");
-    public final NumberValue motion = new NumberValue("Mode", 0.6f,0.1f, 1, 0.1f, () -> mode.is("Motion"));
+    public final NumberValue motion = new NumberValue("Motion Speed", 0.6f, 0.1f, 1, 0.1f, () -> mode.is("Motion"));
 
     public FastWeb() {
         super("FastWeb", Category.Movement);

@@ -6,7 +6,6 @@ import cn.leader.module.Module;
 import cn.leader.module.value.impl.BoolValue;
 import cn.leader.module.value.impl.ModeValue;
 import cn.leader.module.value.impl.NumberValue;
-import cn.leader.util.render.MonolithTheme;
 import net.minecraft.client.Camera;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.fog.FogData;
@@ -18,9 +17,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.material.FogType;
 
 public final class SkyEffects extends Module {
-    private final BoolValue nightSky = new BoolValue("Monolith Sky", true, MonolithTheme::active);
-    private final ModeValue mode = new ModeValue("Mode", "Storm", () -> !useNightSky(),
-            "Storm", "Aurora", "Sunset", "Milky Way");
+    private final ModeValue mode = new ModeValue("Mode", "Storm", "Storm", "Aurora", "Sunset", "Milky Way");
     private final NumberValue intensity = new NumberValue("Intensity", 0.85F, 0.15F, 1F, 0.05F);
     private final NumberValue animationSpeed = new NumberValue("Animation Speed", 1F, 0F, 2F, 0.1F);
     private final BoolValue movementParallax = new BoolValue("Movement Parallax", false);
@@ -42,12 +39,7 @@ public final class SkyEffects extends Module {
         return level != null && level.dimension() == Level.OVERWORLD && fogType == FogType.NONE;
     }
 
-    private boolean useNightSky() {
-        return MonolithTheme.active() && nightSky.getValue();
-    }
-
     public Preset preset() {
-        if (useNightSky()) return Preset.MONOLITH;
         return switch (mode.getValue()) {
             case "Aurora" -> Preset.AURORA;
             case "Sunset" -> Preset.SUNSET;
@@ -58,7 +50,7 @@ public final class SkyEffects extends Module {
 
     @Override
     public String getSuffix() {
-        return useNightSky() ? MonolithTheme.NAME : mode.getValue();
+        return mode.getValue();
     }
 
     public float intensity() {
@@ -99,8 +91,7 @@ public final class SkyEffects extends Module {
         STORM(0xFF8299A8),
         AURORA(0xFF18353B),
         SUNSET(0xFFDC9278),
-        MILKY_WAY(0xFF28334E),
-        MONOLITH(0xFF20263B);
+        MILKY_WAY(0xFF28334E);
 
         private final int horizonColor;
 

@@ -118,7 +118,12 @@ def issueCheck = tasks.register('issueCheck', JavaExec) {
     classpath = sourceSets.snapCheck.runtimeClasspath
     mainClass = 'cn.leader.module.impl.combat.IssueCheck'
 }
-tasks.named('check') { dependsOn snapPathCheck, sprintRecoveryCheck, guardCycleCheck, projectileCheck, issueCheck }
+def configCompatibilityCheck = tasks.register('configCompatibilityCheck', JavaExec) {
+    group = 'verification'
+    classpath = sourceSets.snapCheck.runtimeClasspath
+    mainClass = 'cn.leader.config.impl.ConfigCompatibilityCheck'
+}
+tasks.named('check') { dependsOn snapPathCheck, sprintRecoveryCheck, guardCycleCheck, projectileCheck, issueCheck, configCompatibilityCheck }
 
 jar {
     from("LICENSE") {

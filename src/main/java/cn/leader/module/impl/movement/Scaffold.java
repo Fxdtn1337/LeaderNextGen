@@ -388,6 +388,10 @@ public final class Scaffold extends Module {
         // placement with a neighbouring one or skip Snap's configured delay.
         if (snap && (grounded || hasTarget || (!falling && !this.snapRescuePending)
                 || hasSupportBelow(2))) return false;
+        // Normal bridges already have a target under the feet. An open side
+        // or a regular jump is not a reason to search the surrounding cells.
+        if (normalActive() && (grounded || hasTarget || !falling
+                || hasLandingAbove(mc.player.getY() - 2D))) return false;
         boolean edge = grounded && !tellyActive() && atBridgeEdge(base);
         boolean fast = !tellyActive() && motion.horizontalDistanceSqr() >= 2.25D;
         boolean urgent = this.selfRescue.getValue() && (falling || fast || edge && !hasSupportBelow(1));
@@ -410,7 +414,7 @@ public final class Scaffold extends Module {
         }
 
         // Keep the bridge height while jumping. A falling player needs support at their actual feet.
-        if (!falling) base = base.atY(getYLevel());
+        if (!falling || normalActive()) base = base.atY(getYLevel());
         var search = new SnapSearch(eye, reference, hit, snapHand(), snapStack(), fallback || snapRescue);
         SnapPlacement rescue = findSnapPlacement(base, search);
         if (rescue == null && hasTarget) {
@@ -623,6 +627,10 @@ public final class Scaffold extends Module {
             return;
         }
 
+        if (normalActive()) {
+            findNormalPlacement(eye, base);
+            return;
+        }
         if (!mc.level.getBlockState(base).canBeReplaced()) {
             if (!mc.player.onGround()) return;
 
@@ -665,9 +673,32 @@ public final class Scaffold extends Module {
         }
     }
 
+    private void findNormalPlacement(Vec3 eye, BlockPos base) {
+        if (!mc.level.getBlockState(base).canBeReplaced()) return;
+        if (checkBlock(eye, base)) return;
+        // Crossing a corner needs one connecting block. Only consider cells
+        // that actually overlap the player, never the old six-block shell.
+        AABB feet = mc.player.getBoundingBox();
+        SnapPath.besideFeet(eye.x, eye.z, feet.getXsize() / 2, feet.getZsize() / 2,
+                (x, z) -> checkBlock(eye, base.offset(x, 0, z)) ? Boolean.TRUE : null);
+    }
+
     private SnapPlacement findSnapPlacement(BlockPos base, SnapSearch search) {
         if (!ItemUtils.isValidBlock(search.stack())) return null;
         if (snapActive()) return findSnapPathPlacement(base, search);
+        if (normalActive()) {
+            // Emergency placements must actually catch the player.
+            for (int drop = 0; drop <= SNAP_MAX_DROP; drop++) {
+                BlockPos below = base.below(drop);
+                SnapPlacement result = checkSnapBlock(below, search, null);
+                if (result != null) return result;
+                AABB feet = mc.player.getBoundingBox();
+                result = SnapPath.besideFeet(search.eye().x, search.eye().z, feet.getXsize() / 2, feet.getZsize() / 2,
+                        (x, z) -> checkSnapBlock(below.offset(x, 0, z), search, null));
+                if (result != null) return result;
+            }
+            return null;
+        }
 
         boolean baseReplaceable = mc.level.getBlockState(base).canBeReplaced();
         Vec3 movement = mc.player.getDeltaMovement().add(predictMovement());
@@ -1336,6 +1367,10 @@ public final class Scaffold extends Module {
 
     private boolean snapActive() {
         return this.mode.is("Snap") && !this.tellyUpActive;
+    }
+
+    private boolean normalActive() {
+        return this.mode.is("Normal") && !this.tellyUpActive;
     }
 
     private boolean moving() {

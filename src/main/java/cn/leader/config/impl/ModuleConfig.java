@@ -2,7 +2,6 @@ package cn.leader.config.impl;
 
 import cn.leader.ui.hud.Drag;
 import com.google.gson.*;
-import cn.leader.Client;
 import cn.leader.config.Config;
 import cn.leader.module.Module;
 import cn.leader.module.impl.visual.HUD;
@@ -11,6 +10,10 @@ import cn.leader.module.value.Value;
 import cn.leader.module.value.impl.*;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
@@ -90,18 +93,27 @@ public final class ModuleConfig extends Config {
         var file = getFile().toPath();
         if (Files.isSymbolicLink(file)) throw new IOException("不能加载链接文件");
         JsonObject data;
-        try (var input = Files.newBufferedReader(file)) {
-            data = JsonParser.parseReader(input).getAsJsonObject();
+        try {
+            data = JsonParser.parseString(decode(Files.readAllBytes(file))).getAsJsonObject();
+        } catch (CharacterCodingException ex) {
+            throw new IOException("配置编码无法识别 " + getName(), ex);
         } catch (JsonParseException | IllegalStateException ex) {
             throw new IOException("配置文件格式错误 " + getName(), ex);
         }
-        // Validate the complete document before any module can be toggled.
+        // Older profiles stored two distinct settings under each of these names.
+        migrateNumber(data, "Velocity", "Delay", "Apply Delay");
+        migrateNumber(data, "FastWeb", "Mode", "Motion Speed");
+        // Only apply compatible fields. A setting may have changed type or
+        // disappeared since a named profile was saved.
         JsonObject before = snapshot();
         boolean known = false;
         for (String key : before.keySet()) {
             if (!data.has(key)) continue;
-            known = true;
-            validate(before.get(key), data.get(key), key);
+            if (!(data.get(key) instanceof JsonObject module)) {
+                data.remove(key);
+                continue;
+            }
+            known |= filter(before.getAsJsonObject(key), module);
         }
         if (!known) throw new IOException("配置中没有可识别的模块");
         try {
@@ -112,18 +124,62 @@ public final class ModuleConfig extends Config {
         }
     }
 
-    private static void validate(JsonElement schema, JsonElement data, String path) throws IOException {
-        if (schema instanceof JsonObject fields && data instanceof JsonObject object) {
-            for (String key : fields.keySet()) {
-                if (object.has(key)) validate(fields.get(key), object.get(key), path + "." + key);
+    static void migrateNumber(JsonObject data, String module, String oldName, String newName) {
+        if (data.get(module) instanceof JsonObject entry && entry.get("values") instanceof JsonObject values
+                && values.get(oldName) instanceof JsonPrimitive old && old.isNumber()) {
+            if (!values.has(newName)) values.add(newName, old);
+            values.remove(oldName);
+        }
+    }
+
+    static String decode(byte[] bytes) throws CharacterCodingException {
+        if (bytes.length >= 2 && ((bytes[0] == -1 && bytes[1] == -2) || (bytes[0] == -2 && bytes[1] == -1))) {
+            return StandardCharsets.UTF_16.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+        }
+        try {
+            String text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+            return text.startsWith("\uFEFF") ? text.substring(1) : text;
+        } catch (CharacterCodingException invalidUtf8) {
+            // Old PrintWriter/FileReader builds used the Windows system encoding.
+            return Charset.forName("GB18030").newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+        }
+    }
+
+    static boolean filter(JsonObject schema, JsonObject data) {
+        boolean matched = false;
+        for (String key : schema.keySet()) {
+            if (!data.has(key)) continue;
+            JsonElement expected = schema.get(key), actual = data.get(key);
+            if (expected instanceof JsonObject fields && actual instanceof JsonObject object) {
+                matched |= filter(fields, object);
+                continue;
             }
-            return;
+            if (expected instanceof JsonPrimitive type && actual instanceof JsonPrimitive value) {
+                String text = value.getAsString();
+                if (type.isBoolean() && ("true".equalsIgnoreCase(text) || "false".equalsIgnoreCase(text))) {
+                    data.addProperty(key, Boolean.parseBoolean(text));
+                    matched = true;
+                    continue;
+                }
+                if (type.isString() && value.isString()) {
+                    matched = true;
+                    continue;
+                }
+                if (type.isNumber()) {
+                    try {
+                        if (Float.isFinite(value.getAsFloat())) {
+                            if (value.isString()) data.addProperty(key, value.getAsBigDecimal());
+                            matched = true;
+                            continue;
+                        }
+                    } catch (NumberFormatException ignored) {
+                        // Leave the current value intact.
+                    }
+                }
+            }
+            data.remove(key);
         }
-        if (schema instanceof JsonPrimitive expected && data instanceof JsonPrimitive actual) {
-            if (expected.isBoolean() && actual.isBoolean() || expected.isString() && actual.isString()
-                    || expected.isNumber() && actual.isNumber() && Float.isFinite(actual.getAsFloat())) return;
-        }
-        throw new IOException("配置项类型错误 " + path);
+        return matched;
     }
 
     private void apply(JsonObject jsonObject) {

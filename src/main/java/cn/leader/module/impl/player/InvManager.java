@@ -505,7 +505,7 @@ public final class InvManager extends Module {
             ItemStack current = inv(target);
 
             if (best != null && best.is(ItemTags.AXES)
-                    && (InventoryUtils.getToolScore(best) > InventoryUtils.getToolScore(current)
+                    && (InventoryUtils.getAxeScore(best) > InventoryUtils.getAxeScore(current)
                     || !current.is(ItemTags.AXES))) {
                 swapItemTo(target, best);
             }
@@ -707,7 +707,7 @@ public final class InvManager extends Module {
         if (!isReplaceable(current)) return false;
         ItemStack best = bestSword();
         ItemStack axe = bestSpecialAxe(current);
-        if (axe != null && score(axe) > swordScore(best)) best = axe;
+        if (axe != null && InventoryUtils.getAxeScore(axe) > swordScore(best)) best = axe;
         if (best == null || best == current) return false;
         int source = findStackSlot(best);
         // A direct hotbar SWAP works even if all 36 slots are occupied.
@@ -736,14 +736,6 @@ public final class InvManager extends Module {
         if (stack == null || stack.isEmpty() || !stack.is(ItemTags.SWORDS)) return 0.0F;
 
         return InventoryUtils.getWeaponScore(stack);
-    }
-
-    private static float score(ItemStack stack) {
-        if (stack == null || stack.isEmpty()) return 0.0F;
-
-        return stack.is(ItemTags.SWORDS) || stack.is(ItemTags.AXES)
-                ? InventoryUtils.getWeaponScore(stack)
-                : InventoryUtils.getAttackDamage(stack);
     }
 
     private static ItemStack bestSpecialAxe(ItemStack preferred) {

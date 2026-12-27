@@ -163,7 +163,8 @@ public final class ChestStealer extends Module {
 
         Util.log("[Chest] skip " + stack.getHoverName().getString()
                 + " score=" + InventoryUtils.getWeaponScore(stack)
-                + " best=" + InventoryUtils.getBestSwordWeaponScore()
+                + " best=" + (stack.is(ItemTags.AXES) ? InventoryUtils.getBestAxeWeaponScore()
+                : InventoryUtils.getBestSwordWeaponScore())
                 + " useful=" + isItemUseful(stack)
                 + " bestInChest=" + isBestItemInChest(menu, stack)
                 + " sharp=" + InventoryUtils.sharpnessBonus(stack));
