@@ -11,6 +11,7 @@ import net.minecraft.network.protocol.game.ClientGamePacketListener;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.handshake.ClientIntentionPacket;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
+import net.minecraft.network.protocol.game.ServerboundMoveVehiclePacket;
 import net.minecraft.network.protocol.ping.ServerboundPingRequestPacket;
 import net.minecraft.network.protocol.status.ServerboundStatusRequestPacket;
 import net.minecraft.network.protocol.common.ClientboundDisconnectPacket;
@@ -24,17 +25,65 @@ public class BlinkUtils implements IMinecraft {
     private static final LinkedBlockingDeque<Packet<?>> clientPackets = new LinkedBlockingDeque<>();
     public static boolean blinking = false;
     public static boolean delaying = false;
+    private static boolean movementOnlyBlinking = false;
+    private static Object blinkOwner;
 
-    public static void startBlink() {
-        if (blinking) return;
+    public static boolean startBlink() {
+        return startBlink(BlinkUtils.class);
+    }
+
+    public static boolean startBlink(Object owner) {
+        if (owner == null) throw new IllegalArgumentException("Blink requires an owner");
+        if (blinking) return false;
         clientPackets.clear();
+        blinkOwner = owner;
+        movementOnlyBlinking = false;
         blinking = true;
+        return true;
     }
 
     public static void stopBlink() {
-        if (!blinking) return;
+        stopBlink(BlinkUtils.class);
+    }
+
+    public static boolean ownedBy(Object owner) {
+        return blinking && !movementOnlyBlinking && blinkOwner == owner;
+    }
+
+    public static void stopBlink(Object owner) {
+        if (!ownedBy(owner)) return;
+        try {
+            sendBlinkPackets();
+        } finally {
+            discardBlink(owner);
+        }
+    }
+
+    /** A queue from the previous world must never be replayed on a new connection. */
+    public static void discardBlink(Object owner) {
+        if (!ownedBy(owner)) return;
+        clientPackets.clear();
+        blinkOwner = null;
+        blinking = false;
+    }
+
+    /**
+     * Holds only movement packets for one use-item transition. Action packets still leave
+     * immediately, so callers can send RELEASE_USE_ITEM, USE_ITEM, then the held movement.
+     */
+    public static boolean startMovementBlink() {
+        if (blinking) return false;
+        clientPackets.clear();
+        movementOnlyBlinking = true;
+        blinking = true;
+        return true;
+    }
+
+    public static void stopMovementBlink() {
+        if (!blinking || !movementOnlyBlinking) return;
         sendBlinkPackets();
         blinking = false;
+        movementOnlyBlinking = false;
     }
 
     public static void startDelay() {
@@ -114,7 +163,8 @@ public class BlinkUtils implements IMinecraft {
             return;
         }
 
-        if (event.getType() == PacketEvent.Type.Send && blinking) {
+        if (event.getType() == PacketEvent.Type.Send && blinking
+                && (!movementOnlyBlinking || isMovementPacket(packet))) {
             event.setCancelled();
             synchronized (BlinkUtils.getClientPackets()) {
                 BlinkUtils.getClientPackets().add(packet);
@@ -135,6 +185,11 @@ public class BlinkUtils implements IMinecraft {
                 packet.handle(mc.getConnection());
             }
         }
+    }
+
+    private static boolean isMovementPacket(Packet<?> packet) {
+        return packet instanceof ServerboundMovePlayerPacket
+                || packet instanceof ServerboundMoveVehiclePacket;
     }
 
 }

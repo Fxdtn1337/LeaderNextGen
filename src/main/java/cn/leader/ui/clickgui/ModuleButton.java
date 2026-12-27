@@ -8,7 +8,6 @@ import cn.leader.util.animation.EasingAnimation;
 import cn.leader.util.misc.MouseUtil;
 import cn.leader.util.misc.KeyUtil;
 import cn.leader.util.render.Fonts;
-import cn.leader.util.render.MonolithTheme;
 import cn.leader.util.render.PanelRenderer;
 import cn.leader.util.render.SkiaRender;
 import cn.leader.util.render.VioletTheme;
@@ -30,7 +29,7 @@ public class ModuleButton {
     private String keyLabel = "";
 
     private float rowHeight() {
-        return VioletTheme.active() ? 27F : MonolithTheme.active() ? 23F : HEIGHT;
+        return VioletTheme.active() ? 27F : HEIGHT;
     }
 
     public ModuleButton(Module module) {
@@ -56,7 +55,6 @@ public class ModuleButton {
     public float render(Canvas canvas, float mouseX, float mouseY, float x, float y, float width, float alpha) {
         float rowHeight = rowHeight();
         boolean violet = VioletTheme.active();
-        boolean monolith = !violet && MonolithTheme.active();
         boolean hovered = MouseUtil.isHovered(mouseX, mouseY, x, y, width, rowHeight);
         hoverAnimation.run(hovered ? 1 : 0);
         toggleAnimation.run(module.isEnabled() ? 1 : 0);
@@ -65,19 +63,6 @@ public class ModuleButton {
         if (violet) {
             SkiaRender.roundRect(canvas, x + 4F, y, width - 8F, rowHeight - 1.5F, 4.5F,
                     SkiaRender.alpha(VioletTheme.HOVER, (0.25F * hover + 0.94F * toggle) * alpha));
-        } else if (monolith) {
-            if (toggle > 0.01F) {
-                SkiaRender.roundRect(canvas, x + 5F, y + 1F, width - 10F, rowHeight - 2F,
-                        MonolithTheme.CONTROL_RADIUS, SkiaRender.alpha(MonolithTheme.ACCENT_SOFT, toggle * alpha));
-            }
-            if (hover > 0.01F) {
-                SkiaRender.roundRect(canvas, x + 5F, y + 1F, width - 10F, rowHeight - 2F, MonolithTheme.CONTROL_RADIUS,
-                        SkiaRender.alpha(0xFFB6C9FF, 0.10F * hover * alpha));
-            }
-            float centerY = y + rowHeight / 2F;
-            SkiaRender.circleOutline(canvas, x + 13F, centerY, 2F, 0.7F,
-                    SkiaRender.alpha(MonolithTheme.BORDER_STRONG, (1F - toggle) * alpha));
-            SkiaRender.circle(canvas, x + 13F, centerY, 2.2F, SkiaRender.alpha(MonolithTheme.LILAC, toggle * alpha));
         } else {
             SkiaRender.roundRect(canvas, x + 4, y + 1, width - 8, rowHeight - 2, 5,
                     SkiaRender.alpha(0xFFFFFFFF, (0.04F * hover + 0.055F * toggle) * alpha));
@@ -87,39 +72,33 @@ public class ModuleButton {
             }
         }
 
-        SkiaFont font = violet ? VioletTheme.semibold(8.4F) : monolith ? MonolithTheme.medium(8.6F) : Fonts.medium(8.5F);
+        SkiaFont font = violet ? VioletTheme.semibold(8.4F) : Fonts.medium(8.5F);
         int textColor = violet ? (module.isEnabled() ? VioletTheme.TEXT : VioletTheme.MUTED)
-                : monolith ? (module.isEnabled() ? MonolithTheme.TEXT : MonolithTheme.MUTED)
                 : (module.isEnabled() ? 0xFFFFFFFF : 0xFF9A9AA6);
-        float labelX = x + (violet ? 11.5F : monolith ? 22F : 11F + 2F * toggle);
+        float labelX = x + (violet ? 11.5F : 11F + 2F * toggle);
         float labelRight = x + width - 14F;
-        if ((violet || monolith) && module.getKey() > 0) {
+        if ((violet) && module.getKey() > 0) {
             if (lastKey != module.getKey()) {
                 lastKey = module.getKey();
                 keyLabel = KeyUtil.getKeyName(lastKey);
             }
-            SkiaFont keyFont = monolith ? MonolithTheme.mono(6.2F) : VioletTheme.font(6.5F);
-            String key = monolith ? MonolithTheme.fit(keyFont, keyLabel, 24F) : VioletTheme.fit(keyFont, keyLabel, 26F);
-            float keyX = x + width - (monolith ? 21F : 27F) - keyFont.getStringWidth(key);
-            if (monolith && !key.isEmpty()) {
-                SkiaRender.roundRect(canvas, keyX - 2.5F, y + rowHeight / 2F - 4.5F, keyFont.getStringWidth(key) + 5F,
-                        9F, 3F, SkiaRender.alpha(0x1BC1C9E5, alpha));
-            }
+            SkiaFont keyFont = VioletTheme.font(6.5F);
+            String key = VioletTheme.fit(keyFont, keyLabel, 26F);
+            float keyX = x + width - (27F) - keyFont.getStringWidth(key);
             keyFont.drawStringCenteredY(canvas, key, keyX, y + rowHeight / 2,
-                    SkiaRender.alpha(monolith ? MonolithTheme.SUBTLE : VioletTheme.MUTED, alpha), false);
+                    SkiaRender.alpha(VioletTheme.MUTED, alpha), false);
             labelRight = keyX - 5F;
         }
         String name = violet ? VioletTheme.fit(font, module.getName(), labelRight - labelX)
-                : monolith ? MonolithTheme.fit(font, module.getName(), labelRight - labelX)
                 : module.getName();
         font.drawStringCenteredY(canvas, name, labelX,
                 y + rowHeight / 2, SkiaRender.alpha(textColor, alpha), false);
 
         if (!components.isEmpty() && (!violet || expanded || hovered)) {
-            float cx = x + width - (monolith ? 13F : 12F);
+            float cx = x + width - (12F);
             float cy = y + rowHeight / 2;
             float expand = (float) expandAnimation.getValue();
-            int chevronColor = monolith ? (expanded ? MonolithTheme.ACCENT : MonolithTheme.SUBTLE) : 0xFFA8A8B3;
+            int chevronColor = 0xFFA8A8B3;
             canvas.save();
             canvas.translate(cx, cy);
             canvas.rotate(90 * expand);
@@ -136,12 +115,9 @@ public class ModuleButton {
             if (violet && settingsHeight > 1F) {
                 SkiaRender.rect(canvas, x + 7F, offsetY + 1F, 1.2F, settingsHeight - 1F,
                         SkiaRender.alpha(VioletTheme.accent(0), alpha));
-            } else if (monolith && settingsHeight > 3F) {
-                SkiaRender.roundRect(canvas, x + 7F, offsetY + 1F, width - 14F, settingsHeight - 2F, 6F,
-                        SkiaRender.alpha(0x4A10152A, alpha));
             }
-            float inset = violet ? 10F : monolith ? 9F : 4F;
-            float controlWidth = width - inset - (violet || monolith ? 5F : 4F);
+            float inset = violet ? 10F : 4F;
+            float controlWidth = width - inset - (violet ? 5F : 4F);
             for (ValueComponent comp : components) {
                 if (!comp.getValue().isVisible()) continue;
                 offsetY += comp.render(canvas, mouseX, mouseY, x + inset, offsetY, controlWidth, alpha);
@@ -165,9 +141,8 @@ public class ModuleButton {
         if (expanded) {
             float offsetY = y + rowHeight();
             boolean violet = VioletTheme.active();
-            boolean monolith = !violet && MonolithTheme.active();
-            float inset = violet ? 10F : monolith ? 9F : 4F;
-            float controlWidth = width - inset - (violet || monolith ? 5F : 4F);
+            float inset = violet ? 10F : 4F;
+            float controlWidth = width - inset - (violet ? 5F : 4F);
             for (ValueComponent comp : components) {
                 if (!comp.getValue().isVisible()) continue;
                 if (mouseY >= offsetY && mouseY < offsetY + comp.getHeight()) {

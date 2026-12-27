@@ -14,6 +14,11 @@ public final class NumberComponent extends ValueComponent {
     private static final float HEIGHT = 25.0F;
     private static final float TERRAIN_HEIGHT = 22.0F;
     private boolean dragging;
+    private boolean rightColumn;
+
+    public void setRightColumn(boolean right) {
+        rightColumn = right;
+    }
 
     public NumberComponent(NumberValue value) {
         super(value);
@@ -41,15 +46,17 @@ public final class NumberComponent extends ValueComponent {
             SkiaRender.roundRect(canvas, x, y, width, height, monolith ? MonolithTheme.CONTROL_RADIUS : 3.0F,
                     SkiaRender.alpha(monolith ? MonolithTheme.HOVER : 0xFFFFFFFF, (monolith ? 0.65F : 0.035F) * alpha));
         }
-        SkiaFont label = monolith ? MonolithTheme.regular(7.5F) : Fonts.regular(8.0F);
-        SkiaFont number = terrain ? TerrainTheme.mono(8F) : monolith ? MonolithTheme.mono(7.2F) : Fonts.number(8.0F);
-        String text = format(value.getValue());
+        SkiaFont label = monolith ? MonolithTheme.semibold(8F) : Fonts.regular(8.0F);
+        SkiaFont number = terrain ? TerrainTheme.mono(8F) : monolith ? MonolithTheme.semibold(8.1F) : Fonts.number(8.0F);
+        String text = monolith && value.getInc() >= 0.01F
+                ? String.format(java.util.Locale.ROOT, "%.2f", value.getValue()) : format(value.getValue());
+        int tint = rightColumn ? MonolithTheme.MINT : 0xFFB0F978;
         float valueX = x + width - 5.0F - number.getStringWidth(text);
         String labelText = trim(label, value.getName(), valueX - (x + 13.0F));
         label.drawStringCenteredY(canvas, labelText, x + 5.0F, y + 8.0F,
-                SkiaRender.alpha(terrain ? TerrainTheme.MUTED : monolith ? MonolithTheme.MUTED : 0xFFC8C8D0, alpha), false);
+                SkiaRender.alpha(terrain ? TerrainTheme.MUTED : monolith ? MonolithTheme.TEXT : 0xFFC8C8D0, alpha), false);
         number.drawStringCenteredY(canvas, text, valueX, y + 8.0F,
-                SkiaRender.alpha(terrain ? TerrainTheme.TEXT : monolith ? MonolithTheme.TEXT : 0xFFF2F2F5, alpha), false);
+                SkiaRender.alpha(terrain ? TerrainTheme.TEXT : monolith ? tint : 0xFFF2F2F5, alpha), false);
 
         float barX = x + 5.0F;
         float barY = y + (terrain ? 16F : 17.5F);
@@ -62,7 +69,9 @@ public final class NumberComponent extends ValueComponent {
         SkiaRender.roundRect(canvas, barX, barY, barWidth, barHeight, barRadius,
                 SkiaRender.alpha(terrain ? TerrainTheme.EDGE : monolith ? MonolithTheme.TRACK : 0xFF41414B, alpha));
         if (monolith && ratio > 0F) {
-            MonolithTheme.spectrum(canvas, barX, barY, barWidth * ratio, barHeight, alpha);
+            MonolithTheme.sliderLight(canvas, barX, barY, barWidth * ratio, tint, alpha);
+            SkiaRender.horizontalGradient(canvas, barX, barY, barWidth * ratio, barHeight, 0.7F,
+                    SkiaRender.alpha(rightColumn ? 0xFF98FF60 : MonolithTheme.LIME, alpha), SkiaRender.alpha(tint, alpha));
         } else if (ratio > 0.0F) {
             SkiaRender.roundRect(canvas, barX, barY, Math.max(barHeight, barWidth * ratio), barHeight, barRadius,
                     SkiaRender.alpha(terrain ? TerrainTheme.ACCENT : PanelRenderer.accent(0), alpha));
@@ -70,8 +79,7 @@ public final class NumberComponent extends ValueComponent {
         if (monolith) {
             float thumbX = barX + barWidth * ratio;
             float thumbY = barY + barRadius;
-            SkiaRender.circle(canvas, thumbX, thumbY, 3.3F, SkiaRender.alpha(MonolithTheme.ACCENT, alpha));
-            SkiaRender.circle(canvas, thumbX, thumbY, 1.8F, SkiaRender.alpha(MonolithTheme.TEXT, alpha));
+            SkiaRender.circle(canvas, thumbX, thumbY, dragging ? 3.7F : 3.1F, SkiaRender.alpha(0xFFFFFFFF, alpha));
         } else {
             SkiaRender.circle(canvas, barX + barWidth * ratio, barY + barRadius, terrain ? 2.2F : 3F,
                     SkiaRender.alpha(0xFFFFFFFF, alpha));

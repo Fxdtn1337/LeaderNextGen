@@ -45,6 +45,8 @@ dependencies {
     include "org.jetbrains.skija:skija-shared:${project.skija_version}"
     implementation "org.jetbrains.skija:skija-windows:${project.skija_version}"
     include "org.jetbrains.skija:skija-windows:${project.skija_version}"
+    runtimeOnly "org.jetbrains.skija:skija-macos-arm64:${project.skija_version}"
+    include "org.jetbrains.skija:skija-macos-arm64:${project.skija_version}"
 }
 
 processResources {
@@ -73,13 +75,50 @@ tasks.withType(JavaCompile).configureEach {
     it.options.release.set(targetJavaVersion)
     // Fork javac: Lombok is far more reliable outside Gradle's in-process compiler on JDK 25.
     it.options.fork = true
-    it.options.forkOptions.executable = "C:/Users/19127/AppData/Local/Temp/jdk25/jdk-25/bin/javac.exe"
+    it.options.forkOptions.executable = javaToolchains.compilerFor {
+        languageVersion = JavaLanguageVersion.of(toolchainJavaVersion)
+    }.get().executablePath.asFile.absolutePath
 }
 
 java {
     toolchain.languageVersion = JavaLanguageVersion.of(toolchainJavaVersion)
     withSourcesJar()
 }
+
+// Standalone gameplay checks that do not launch Minecraft.
+sourceSets {
+    snapCheck {
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+        runtimeClasspath += sourceSets.main.runtimeClasspath
+    }
+}
+
+def snapPathCheck = tasks.register('snapPathCheck', JavaExec) {
+    group = 'verification'
+    classpath = sourceSets.snapCheck.runtimeClasspath
+    mainClass = 'cn.leader.module.impl.movement.SnapPathCheck'
+}
+def sprintRecoveryCheck = tasks.register('sprintRecoveryCheck', JavaExec) {
+    group = 'verification'
+    classpath = sourceSets.snapCheck.runtimeClasspath
+    mainClass = 'cn.leader.module.impl.combat.SprintRecoveryCheck'
+}
+def guardCycleCheck = tasks.register('guardCycleCheck', JavaExec) {
+    group = 'verification'
+    classpath = sourceSets.snapCheck.runtimeClasspath
+    mainClass = 'cn.leader.module.impl.combat.GuardCycleCheck'
+}
+def projectileCheck = tasks.register('projectileCheck', JavaExec) {
+    group = 'verification'
+    classpath = sourceSets.snapCheck.runtimeClasspath
+    mainClass = 'cn.leader.module.impl.combat.ProjectileCheck'
+}
+def issueCheck = tasks.register('issueCheck', JavaExec) {
+    group = 'verification'
+    classpath = sourceSets.snapCheck.runtimeClasspath
+    mainClass = 'cn.leader.module.impl.combat.IssueCheck'
+}
+tasks.named('check') { dependsOn snapPathCheck, sprintRecoveryCheck, guardCycleCheck, projectileCheck, issueCheck }
 
 jar {
     from("LICENSE") {

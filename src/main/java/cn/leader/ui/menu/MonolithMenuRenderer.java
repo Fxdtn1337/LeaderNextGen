@@ -47,8 +47,9 @@ final class MonolithMenuRenderer {
         try {
             canvas.translate(layout.x, layout.y);
             canvas.scale(layout.scale, layout.scale);
-            MonolithTheme.panel(canvas, 0F, 0F, WIDTH, HEIGHT, 1F, false);
-            MonolithTheme.mark(canvas, 18F, 23F, 20F, 1F);
+            SkiaRender.blurredRoundRect(canvas, 0, 3, WIDTH, HEIGHT, 6, 16, 0x63000408);
+            MonolithTheme.window(canvas, WIDTH, HEIGHT, 1F);
+            MonolithTheme.emblem(canvas, 18F, 23F, 20F, MonolithTheme.GOLD);
             MonolithTheme.semibold(17F).drawStringCenteredY(canvas, "Leader NextGen",
                     46F, 33F, MonolithTheme.TEXT, false);
 
@@ -65,11 +66,11 @@ final class MonolithMenuRenderer {
         Box box = BOXES[index];
         boolean primary = index == 0;
         int text = primary ? MonolithTheme.ACCENT_DARK : MonolithTheme.TEXT;
-        float radius = 5F;
+        float radius = 3F;
         if (primary) {
-            SkiaRender.roundRect(canvas, box.x, box.y, box.w, box.h, radius, MonolithTheme.LILAC);
+            SkiaRender.horizontalGradient(canvas, box.x, box.y, box.w, box.h, radius, MonolithTheme.LIME, MonolithTheme.MINT);
         } else if (index == 1) {
-            SkiaRender.roundRect(canvas, box.x, box.y, box.w, box.h, radius, MonolithTheme.SURFACE_ALT);
+            SkiaRender.roundRect(canvas, box.x, box.y, box.w, box.h, radius, 0x40000000);
         }
         if (hover > 0.01F) {
             SkiaRender.roundRect(canvas, box.x, box.y, box.w, box.h, radius,
@@ -95,7 +96,7 @@ final class MonolithMenuRenderer {
     private static void drawChip(Canvas canvas, int index, Button button, float mouseX, float mouseY) {
         Box box = BOXES[index];
         boolean active = button.isMouseOver(mouseX, mouseY) || button.isFocused();
-        if (active) SkiaRender.roundRect(canvas, box.x, box.y, box.w, box.h, 5F, MonolithTheme.SURFACE_ALT);
+        if (active) SkiaRender.roundRect(canvas, box.x, box.y, box.w, box.h, 3F, 0x33000000);
         if (button.isFocused()) outline(canvas, box, MonolithTheme.ACCENT);
         centered(canvas, box, MonolithTheme.medium(8.8F), button.getMessage().getString(),
                 active ? MonolithTheme.TEXT : MonolithTheme.MUTED);
@@ -109,7 +110,7 @@ final class MonolithMenuRenderer {
 
     private static void outline(Canvas canvas, Box box, int color) {
         SkiaRender.roundRectOutline(canvas, box.x + 0.4F, box.y + 0.4F, box.w - 0.8F, box.h - 0.8F,
-                4.6F, 0.8F, color);
+                2.6F, 0.8F, color);
     }
 
     private MonolithMenuRenderer() {}

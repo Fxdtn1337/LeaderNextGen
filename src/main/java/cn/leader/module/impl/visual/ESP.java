@@ -8,13 +8,19 @@ import cn.leader.module.value.impl.BoolValue;
 import cn.leader.module.value.impl.ModeValue;
 import cn.leader.module.value.impl.NumberValue;
 import cn.leader.ui.font.base.SkiaFont;
+import cn.leader.ui.hud.MonolithItems;
+import cn.leader.ui.clickgui.ClickGUIScreen;
+import cn.leader.ui.music.MusicPage;
 import cn.leader.util.player.EntityUtil;
 import cn.leader.util.render.Fonts;
 import cn.leader.util.render.ColorUtil;
+import cn.leader.util.render.MonolithTheme;
 import cn.leader.util.render.SkiaRender;
 import cn.leader.util.render.WorldPalette;
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
@@ -24,12 +30,14 @@ public final class ESP extends Module {
     private static final int OUTLINE = 0xE6000000 | (WorldPalette.SILVER & 0xFFFFFF);
     private static final int SHADOW_LINE = 0xC2000000 | (WorldPalette.SHADOW & 0xFFFFFF);
 
-    public final ModeValue boxMode = new ModeValue("Box", "Corners", "None", "Full", "Corners");
+    public final BoolValue silhouette = new BoolValue("Silhouette", true, MonolithTheme::active);
+    public final ModeValue boxMode = new ModeValue("Box", "Corners", this::usesBoxes, "None", "Full", "Corners");
     public final BoolValue healthBar = new BoolValue("Health Bar", true);
     public final BoolValue armorBar = new BoolValue("Armor Bar", true);
     public final BoolValue nametags = new BoolValue("Name Tags", true);
-    public final BoolValue boxFill = new BoolValue("Box Fill", false);
-    public final NumberValue fillAlpha = new NumberValue("Fill Opacity", 0.12F, 0.02F, 0.3F, 0.01F, boxFill::getValue);
+    public final BoolValue boxFill = new BoolValue("Box Fill", false, this::usesBoxes);
+    public final NumberValue fillAlpha = new NumberValue("Fill Opacity", 0.12F, 0.02F, 0.3F, 0.01F,
+            () -> usesBoxes() && boxFill.getValue());
     private EspProjection projection;
 
     public ESP() {
@@ -39,6 +47,17 @@ public final class ESP extends Module {
 
     public void clearProjection() {
         projection = null;
+    }
+
+    private boolean usesBoxes() {
+        return !MonolithTheme.active() || !silhouette.getValue();
+    }
+
+    public boolean replacesNameTags() {
+        var screen = mc.gui.screen();
+        return !usesBoxes() && nametags.getValue() && !(screen instanceof ClickGUIScreen)
+                && !(screen instanceof MusicPage) && !(screen instanceof PauseScreen)
+                && instance.getSkiaManager().skia.isAvailable();
     }
 
     public void captureProjection(CameraRenderState camera, Matrix4f worldProjection) {
@@ -58,17 +77,20 @@ public final class ESP extends Module {
         EspProjection frame = projection;
         if (frame == null || mc.player == null || mc.level == null || mc.gui.hud.isHidden()) return;
 
+        boolean monolith = !usesBoxes();
+        if (monolith && !nametags.getValue()) return;
+        GuiGraphicsExtractor graphics = monolith && armorBar.getValue() ? MonolithItems.graphics() : null;
         for (LivingEntity entity : instance.getTargetManager().getTargets()) {
             if (entity.isRemoved() || entity.level() != mc.level) continue;
             if (entity.equals(mc.player) && mc.options.getCameraType().isFirstPerson()) continue;
 
             if (EntityUtil.isSelected(entity)) {
-                draw(event.getCanvas(), entity, frame);
+                draw(event.getCanvas(), entity, frame, monolith, graphics);
             }
         }
     }
 
-    private void draw(Canvas canvas, LivingEntity entity, EspProjection frame) {
+    private void draw(Canvas canvas, LivingEntity entity, EspProjection frame, boolean monolith, GuiGraphicsExtractor graphics) {
         float delta = mc.getDeltaTracker().getGameTimeDeltaPartialTick(!mc.level.tickRateManager().isEntityFrozen(entity));
         Vec3 offset = entity.getPosition(delta).subtract(entity.position());
         var box = entity.getBoundingBox().move(offset).inflate(0.05D).expandTowards(0D, 0.10D, 0D);
@@ -78,6 +100,10 @@ public final class ESP extends Module {
         float minX = bounds.left(), minY = bounds.top(), maxX = bounds.right(), maxY = bounds.bottom();
         float w = maxX - minX;
         float h = maxY - minY;
+        if (monolith) {
+            monolithTag(canvas, entity, graphics, minX + w / 2F, minY, frame.width());
+            return;
+        }
 
         if (boxFill.getValue() && !boxMode.is("None")) {
             SkiaRender.verticalGradient(canvas, minX, minY, w, h, 1.5F,
@@ -106,6 +132,40 @@ public final class ESP extends Module {
 
         if (nametags.getValue()) {
             nametag(canvas, entity, minX + w / 2, minY, frame.width());
+        }
+    }
+
+    private void monolithTag(Canvas canvas, LivingEntity entity, GuiGraphicsExtractor graphics,
+                             float cx, float top, float screenWidth) {
+        float scale = MonolithTheme.hudScale();
+        float screen = screenWidth / scale;
+        float center = cx / scale;
+        float y = top / scale - 10.5F;
+        if (y < 0F) return;
+        var font = MonolithTheme.semibold(5.9F);
+        float hp = Math.max(0F, entity.getHealth());
+        int tenths = Math.round(hp * 10F);
+        String health = tenths % 10 == 0 ? Integer.toString(tenths / 10) : Float.toString(tenths / 10F);
+        var state = MonolithTheme.compareHealth(mc.player, entity);
+        float extra = healthBar.getValue() ? font.getStringWidth(health) + font.getStringWidth(state.label) + 3F : 0F;
+        String name = MonolithTheme.fit(font, entity.getName().getString(), Math.min(90F, screen - 10F - extra));
+        float nw = font.getStringWidth(name);
+        float width = nw + extra + 5F;
+        float x = Math.clamp(center - width / 2F, 2F, Math.max(2F, screen - width - 2F));
+        canvas.save();
+        try {
+            canvas.scale(scale, scale);
+            SkiaRender.roundRect(canvas, x, y, width, 9.5F, 2.5F, 0xBC050509);
+            font.drawStringCenteredY(canvas, name, x + 2.5F, y + 4.75F, MonolithTheme.TEXT, true);
+            if (healthBar.getValue()) {
+                int healthColor = healthRatio(entity) > 0.5F ? MonolithTheme.MINT : 0xFFFF526C;
+                font.drawStringCenteredY(canvas, health, x + nw + 4F, y + 4.75F, healthColor, true);
+                font.drawStringCenteredY(canvas, state.label, x + width - 2.5F - font.getStringWidth(state.label),
+                        y + 4.75F, state.color, true);
+            }
+            if (graphics != null) MonolithItems.equipment(canvas, graphics, entity, center, y - 1.5F, scale, screen, true);
+        } finally {
+            canvas.restore();
         }
     }
 

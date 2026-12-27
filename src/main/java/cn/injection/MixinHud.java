@@ -31,11 +31,38 @@ public abstract class MixinHud implements IMinecraft {
     }
 
     @WrapOperation(method = "displayScoreboardSidebar", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/gui/GuiGraphicsExtractor;fill(IIIII)V", ordinal = 0))
+    private void leader$sidebarHeader(GuiGraphicsExtractor graphics, int left, int top, int right, int bottom,
+                                      int color, Operation<Void> original) {
+        var hud = instance.getModuleManager().getModule(HUD.class);
+        if (!hud.customSidebar()) original.call(graphics, left, top, right, bottom, color);
+    }
+
+    @WrapOperation(method = "displayScoreboardSidebar", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/client/gui/GuiGraphicsExtractor;fill(IIIII)V", ordinal = 1))
     private void trackSidebarBounds(GuiGraphicsExtractor graphics, int left, int top, int right, int bottom,
                                     int color, Operation<Void> original) {
         ColdMist.setSidebarBounds(left, top - 10, bottom);
-        original.call(graphics, left, top, right, bottom, color);
+        var hud = instance.getModuleManager().getModule(HUD.class);
+        if (!hud.customSidebar()) original.call(graphics, left, top, right, bottom, color);
+    }
+
+    @WrapOperation(method = "extractCrosshair", at = @At(value = "INVOKE", ordinal = 0,
+            target = "Lnet/minecraft/client/gui/GuiGraphicsExtractor;blitSprite(Lcom/mojang/blaze3d/pipeline/RenderPipeline;Lnet/minecraft/resources/Identifier;IIII)V"))
+    private void leader$crosshair(GuiGraphicsExtractor graphics, RenderPipeline pipeline, Identifier sprite,
+                                  int x, int y, int width, int height, Operation<Void> original) {
+        if (!instance.getModuleManager().getModule(HUD.class).customCrosshair()) {
+            original.call(graphics, pipeline, sprite, x, y, width, height);
+            return;
+        }
+        int cx = graphics.guiWidth() / 2, cy = graphics.guiHeight() / 2;
+        for (int sign = -1; sign <= 1; sign += 2) {
+            int dx = cx + sign * 3, dy = cy + sign * 3;
+            graphics.fill(dx - 2, cy - 1, dx + 3, cy + 2, 0x78000000);
+            graphics.fill(cx - 1, dy - 2, cx + 2, dy + 3, 0x78000000);
+            graphics.fill(dx - 1, cy, dx + 2, cy + 1, 0xFFFFFFFF);
+            graphics.fill(cx, dy - 1, cx + 1, dy + 2, 0xFFFFFFFF);
+        }
     }
 
     @Inject(method = "extractEffects", at = @At("HEAD"), cancellable = true)
@@ -51,7 +78,7 @@ public abstract class MixinHud implements IMinecraft {
         var hud = manager == null ? null : manager.getModule(HUD.class);
         if (hud != null && hud.customHotbar()) {
             if (sprite == HOTBAR_SPRITE) return;
-            if (RaindropTheme.active() && (sprite == HOTBAR_SELECTION_SPRITE
+            if ((hud.monolithHotbar() || RaindropTheme.active()) && (sprite == HOTBAR_SELECTION_SPRITE
                     || sprite == HOTBAR_OFFHAND_LEFT_SPRITE || sprite == HOTBAR_OFFHAND_RIGHT_SPRITE)) return;
         }
         original.call(graphics, pipeline, sprite, x, y, width, height);

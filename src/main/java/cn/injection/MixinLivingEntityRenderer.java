@@ -2,6 +2,9 @@ package cn.injection;
 
 import cn.leader.event.impl.RotationEvent;
 import cn.leader.module.impl.visual.RainEffects;
+import cn.leader.module.impl.visual.ESP;
+import cn.leader.util.player.EntityUtil;
+import cn.leader.util.render.MonolithTheme;
 import cn.leader.module.impl.visual.TargetESP;
 import cn.leader.Client;
 import cn.leader.util.IMinecraft;
@@ -29,8 +32,16 @@ public abstract class MixinLivingEntityRenderer<T extends LivingEntity, S extend
     private void outlineLocalPlayer(T entity, S state, float partialTick, CallbackInfo ci) {
         var manager = Client.instance.getModuleManager();
         var target = manager.getModule(TargetESP.class);
+        boolean monolith = MonolithTheme.active();
         if (target.isEnabled() && target.shouldOutline(entity)) {
-            state.outlineColor = WorldPalette.SLATE;
+            state.outlineColor = monolith ? MonolithTheme.OUTLINE : WorldPalette.SLATE;
+        }
+        if (monolith && mc.player != null && !mc.gui.hud.isHidden()) {
+            var esp = manager.getModule(ESP.class);
+            if (esp.isEnabled() && EntityUtil.isSelected(entity)) {
+                if (esp.silhouette.getValue()) state.outlineColor = MonolithTheme.OUTLINE;
+                if (esp.replacesNameTags()) state.nameTag = null;
+            }
         }
         var effects = manager.getModule(RainEffects.class);
         if (entity == mc.player && entity == mc.getCameraEntity() && !mc.options.getCameraType().isFirstPerson()) {

@@ -3,20 +3,29 @@ package cn.leader.module.impl.player;
 import cn.injection.accessor.MultiPlayerGameModeAccessor;
 import cn.leader.event.base.annotation.EventTarget;
 import cn.leader.event.impl.UpdateEvent;
+import cn.leader.event.impl.WorldEvent;
 import cn.leader.module.Category;
 import cn.leader.module.Module;
 import cn.leader.module.value.impl.BoolValue;
 import cn.leader.module.value.impl.NumberValue;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 
 public final class AutoTool extends Module {
 
     private final BoolValue swapBack = new BoolValue("Swap Back", true);
 
-    private final NumberValue minSpeed = new NumberValue("Min Speed", 1.4F, 1.0F, 12.0F, 0.1F);
+    private final BoolValue sneakOnly = new BoolValue("Sneak Only", false);
+    private final NumberValue delay = new NumberValue("Switch Delay", 0, 0, 20, 1);
 
+    private LocalPlayer owner;
+    private BlockPos mining;
+    private int started;
+    private int selected = -1;
     private int previousSlot = -1;
 
     public AutoTool() {
@@ -26,26 +35,49 @@ public final class AutoTool extends Module {
 
     @EventTarget
     public void onUpdate(UpdateEvent event) {
-        if (mc.player == null || mc.level == null || mc.gameMode == null) return;
-
-        if (!mc.gameMode.isDestroying() || !(mc.hitResult instanceof BlockHitResult hit)) {
+        if (event.isCancelled() || mc.gameMode == null || !mc.gameMode.isDestroying()
+                || !(mc.hitResult instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK) {
             restore();
             return;
         }
+        mine(hit.getBlockPos());
+    }
 
-        BlockState state = mc.level.getBlockState(hit.getBlockPos());
+    // Called before vanilla samples the tool, including for a one-hit block.
+    public void mine(BlockPos pos) {
+        LocalPlayer player = mc.player;
+        if (owner != player) clear();
+        if (player == null || mc.level == null || mc.gameMode == null || mc.gui.screen() != null
+                || player.isCreative() || player.isSpectator() || player.isUsingItem()
+                || (sneakOnly.getValue() && !player.isShiftKeyDown() && !player.isCrouching())) {
+            restore();
+            return;
+        }
+        int current = player.getInventory().getSelectedSlot();
+        if (selected != -1 && current != selected) clear();
+        if (!pos.equals(mining)) {
+            owner = player;
+            mining = pos.immutable();
+            started = player.tickCount;
+        }
+        if (player.tickCount - started < delay.getValue().intValue()) return;
 
-        int best = bestSlot(state);
-        if (best == -1) return;
-
-        int current = mc.player.getInventory().getSelectedSlot();
+        BlockState state = mc.level.getBlockState(pos);
+        if (state.isAir() || state.getDestroySpeed(mc.level, pos) < 0) return;
+        int best = bestSlot(state, current);
         if (best == current) return;
 
         if (previousSlot == -1) {
             previousSlot = current;
         }
 
+        selected = best;
         select(best);
+    }
+
+    @EventTarget
+    public void onWorld(WorldEvent event) {
+        clear();
     }
 
     @Override
@@ -53,9 +85,9 @@ public final class AutoTool extends Module {
         restore();
     }
 
-    private int bestSlot(BlockState state) {
-        float bestSpeed = minSpeed.getValue();
-        int bestSlot = -1;
+    private int bestSlot(BlockState state, int current) {
+        float bestSpeed = Math.max(1F, mc.player.getInventory().getItem(current).getDestroySpeed(state));
+        int bestSlot = current;
 
         for (int slot = 0; slot < 9; slot++) {
             ItemStack stack = mc.player.getInventory().getItem(slot);
@@ -80,12 +112,16 @@ public final class AutoTool extends Module {
     }
 
     private void restore() {
-        if (previousSlot == -1) return;
-
-        if (swapBack.getValue() && mc.player != null) {
+        if (previousSlot != -1 && swapBack.getValue() && owner != null && owner == mc.player
+                && owner.getInventory().getSelectedSlot() == selected) {
             select(previousSlot);
         }
+        clear();
+    }
 
-        previousSlot = -1;
+    private void clear() {
+        owner = null;
+        mining = null;
+        selected = previousSlot = -1;
     }
 }

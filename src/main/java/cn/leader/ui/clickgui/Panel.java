@@ -9,7 +9,6 @@ import cn.leader.util.misc.MouseUtil;
 import cn.leader.util.render.AuroraTheme;
 import cn.leader.util.render.Fonts;
 import cn.leader.util.render.DragonTheme;
-import cn.leader.util.render.MonolithTheme;
 import cn.leader.util.render.PanelRenderer;
 import cn.leader.util.render.Atmosphere;
 import cn.leader.util.render.SkiaRender;
@@ -23,7 +22,6 @@ public class Panel implements IMinecraft {
     public static final float WIDTH = 126;
     public static final float HEADER = 25;
 
-    private static final float MONOLITH_HEADER = 31F;
     static final float VIOLET_WIDTH = 138F;
     private static final float VIOLET_HEADER = 29F;
 
@@ -61,14 +59,11 @@ public class Panel implements IMinecraft {
         float body = lastBodyHeight;
         if (y >= viewBottom || y + header + body <= viewTop) return;
 
-        boolean monolith = MonolithTheme.active();
         if (VioletTheme.active()) drawVioletHeader(canvas, alpha, body);
-        else if (monolith) drawMonolithHeader(canvas, alpha, body);
         else drawClassicHeader(canvas, alpha, body);
 
         if (body > 1) {
             canvas.save();
-            if (monolith) SkiaRender.clipRoundRect(canvas, x, y, panelWidth, header + body, MonolithTheme.RADIUS);
             SkiaRender.clipRoundRect(canvas, x, y + header, panelWidth, body, 0);
             float offsetY = firstRowY();
             boolean inside = pointerVisible && MouseUtil.isHovered(mouseX, mouseY, x, y + header, panelWidth, body);
@@ -82,39 +77,8 @@ public class Panel implements IMinecraft {
                 }
                 offsetY += button.getHeight();
             }
-            if (monolith && maxBodyScroll > 0F && body > 16F && openAnimation.getValue() > 0.98) {
-                float track = body - 8F;
-                float thumb = Math.clamp(track * (body / (body + maxBodyScroll)), 7F, track);
-                float thumbY = y + header + 3F + (track - thumb) * bodyScroll / maxBodyScroll;
-                SkiaRender.roundRect(canvas, x + panelWidth - 3.2F, thumbY, 1.5F, thumb, 0.75F,
-                        SkiaRender.alpha(MonolithTheme.BORDER_STRONG, alpha));
-            }
             canvas.restore();
         }
-    }
-
-    private void drawMonolithHeader(Canvas canvas, float alpha, float body) {
-        MonolithTheme.panel(canvas, x, y, panelWidth, MONOLITH_HEADER + body, alpha, true);
-        if (body > 1F) {
-            SkiaRender.rect(canvas, x + 8F, y + MONOLITH_HEADER, panelWidth - 16F, 0.6F,
-                    SkiaRender.alpha(MonolithTheme.RULE, alpha));
-        }
-        float centerY = y + MONOLITH_HEADER / 2F;
-        VioletIcons.category(canvas, category, x + 15F, centerY, SkiaRender.alpha(MonolithTheme.LILAC, alpha));
-
-        SkiaFont count = MonolithTheme.medium(7.6F);
-        String number = Integer.toString(visibleButtons.size());
-        float countX = x + panelWidth - count.getStringWidth(number) - 23F;
-        count.drawStringCenteredY(canvas, number, countX, centerY, SkiaRender.alpha(MonolithTheme.SUBTLE, alpha), false);
-
-        SkiaFont title = MonolithTheme.semibold(10F);
-        title.drawStringCenteredY(canvas, MonolithTheme.fit(title, category.getName(), countX - x - 33F),
-                x + 27F, centerY, SkiaRender.alpha(MonolithTheme.TEXT, alpha), false);
-        float cx = x + panelWidth - 12F;
-        float tip = (float) openAnimation.getValue() * 3.6F - 1.8F;
-        int arrow = SkiaRender.alpha(MonolithTheme.SUBTLE, alpha);
-        SkiaRender.line(canvas, cx - 2.6F, centerY - tip, cx, centerY + tip, 0.9F, arrow);
-        SkiaRender.line(canvas, cx, centerY + tip, cx + 2.6F, centerY - tip, 0.9F, arrow);
     }
 
     private void drawClassicHeader(Canvas canvas, float alpha, float body) {
@@ -175,7 +139,7 @@ public class Panel implements IMinecraft {
     }
 
     private float headerHeight() {
-        return VioletTheme.active() ? VIOLET_HEADER : MonolithTheme.active() ? MONOLITH_HEADER : HEADER;
+        return VioletTheme.active() ? VIOLET_HEADER : HEADER;
     }
 
     private float firstRowY() {
@@ -249,7 +213,7 @@ public class Panel implements IMinecraft {
                 dragging = true;
                 dragX = mouseX - x;
                 dragY = mouseY - y;
-            } else if (button == 1 || (button == 0 && MonolithTheme.active())) {
+            } else if (button == 1) {
                 open = !open;
             }
             return true;

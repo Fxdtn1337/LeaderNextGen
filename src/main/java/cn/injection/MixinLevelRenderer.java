@@ -1,6 +1,9 @@
 package cn.injection;
 
 import cn.leader.module.impl.visual.SkyEffects;
+import cn.leader.module.impl.visual.ESP;
+import cn.leader.module.impl.visual.TargetESP;
+import cn.leader.util.render.MonolithTheme;
 import cn.leader.util.IMinecraft;
 import cn.leader.util.render.Atmosphere;
 import cn.leader.util.render.RaindropGlow;
@@ -37,9 +40,15 @@ public abstract class MixinLevelRenderer implements IMinecraft {
 
     @Inject(method = "doEntityOutline", at = @At("TAIL"))
     private void leaderGlowPlayer(CallbackInfo ci) {
-        if (RaindropTheme.playerGlow() && levelRenderState.shouldShowEntityOutlines && mc.player != null
-                && mc.getCameraEntity() == mc.player && !mc.options.getCameraType().isFirstPerson()) {
-            RaindropGlow.player(gameRenderer.mainRenderTarget(), entityOutlineTarget);
+        if (!levelRenderState.shouldShowEntityOutlines || mc.player == null) return;
+        if (MonolithTheme.active()) {
+            var manager = instance.getModuleManager();
+            var esp = manager.getModule(ESP.class);
+            if ((esp.isEnabled() && esp.silhouette.getValue()) || manager.getModule(TargetESP.class).isEnabled()) {
+                RaindropGlow.player(gameRenderer.mainRenderTarget(), entityOutlineTarget, true);
+            }
+        } else if (RaindropTheme.playerGlow() && mc.getCameraEntity() == mc.player && !mc.options.getCameraType().isFirstPerson()) {
+            RaindropGlow.player(gameRenderer.mainRenderTarget(), entityOutlineTarget, false);
         }
     }
 

@@ -6,17 +6,20 @@ import cn.leader.Client;
 import cn.leader.config.Config;
 import cn.leader.module.Module;
 import cn.leader.module.impl.visual.HUD;
+import cn.leader.module.impl.visual.MaterialBar;
 import cn.leader.module.value.Value;
 import cn.leader.module.value.impl.*;
 
-import java.io.FileReader;
-import java.io.PrintWriter;
+import java.io.IOException;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 
 public final class ModuleConfig extends Config {
     private final Gson gson = new GsonBuilder().setPrettyPrinting().create();
 
     public ModuleConfig() {
-        this("Default");
+        this("default");
     }
 
     public ModuleConfig(final String name) {
@@ -24,67 +27,125 @@ public final class ModuleConfig extends Config {
     }
 
     @Override
-    public void save() {
+    public void save() throws IOException {
+        var file = getFile().toPath();
+        if (Files.isSymbolicLink(file)) throw new IOException("不能写入链接文件");
+        Files.createDirectories(file.getParent());
+        var temp = Files.createTempFile(file.getParent(), "profile-", ".tmp");
         try {
-            final JsonObject jsonObject = new JsonObject();
-
-            for (final Module module : instance.getModuleManager().getModuleMap().values()) {
-                final JsonObject moduleObject = new JsonObject();
-                moduleObject.addProperty("enabled", module.isEnabled());
-                moduleObject.addProperty("key", module.getKey());
-
-                if (module instanceof Drag drag) {
-                    moduleObject.addProperty("percentX", drag.percentX);
-                    moduleObject.addProperty("percentY", drag.percentY);
-                }
-                if (module instanceof HUD hud) {
-                    JsonObject layout = new JsonObject();
-                    for (var item : hud.raindropItems) {
-                        JsonObject position = new JsonObject();
-                        position.addProperty("percentX", item.percentX);
-                        position.addProperty("percentY", item.percentY);
-                        layout.add(item.getName(), position);
-                    }
-                    moduleObject.add("raindropLayout", layout);
-                }
-
-                if (!module.getValues().isEmpty()) {
-                    moduleObject.add("values", this.serializeValues(module));
-                }
-                jsonObject.add(module.getName(), moduleObject);
+            Files.writeString(temp, gson.toJson(snapshot()));
+            try {
+                Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException unsupported) {
+                Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
             }
-
-            try (final PrintWriter writer = new PrintWriter(this.getFile())) {
-                writer.println(this.gson.toJson(jsonObject));
-            }
-        } catch (final Exception exception) {
-            Client.logger.debug("Failed to save config: {}. Error: {}", this.getName(), exception.getMessage());
+        } finally {
+            Files.deleteIfExists(temp);
         }
     }
 
+    private JsonObject snapshot() {
+        final JsonObject jsonObject = new JsonObject();
+
+        for (final Module module : instance.getModuleManager().getModuleMap().values()) {
+            final JsonObject moduleObject = new JsonObject();
+            moduleObject.addProperty("enabled", module.isEnabled());
+            moduleObject.addProperty("key", module.getKey());
+
+            if (module instanceof Drag drag) {
+                moduleObject.addProperty("percentX", drag.percentX);
+                moduleObject.addProperty("percentY", drag.percentY);
+                if (drag.monolithPosition() != null) {
+                    JsonObject position = new JsonObject();
+                    position.addProperty("percentX", drag.monolithPosition().x());
+                    position.addProperty("percentY", drag.monolithPosition().y());
+                    moduleObject.add("monolithPosition", position);
+                }
+            }
+            if (module instanceof HUD hud) {
+                JsonObject layout = new JsonObject();
+                for (var item : hud.raindropItems) {
+                    JsonObject position = new JsonObject();
+                    position.addProperty("percentX", item.percentX);
+                    position.addProperty("percentY", item.percentY);
+                    layout.add(item.getName(), position);
+                }
+                moduleObject.add("raindropLayout", layout);
+                JsonObject keys = new JsonObject();
+                keys.addProperty("percentX", hud.keybinds.percentX);
+                keys.addProperty("percentY", hud.keybinds.percentY);
+                moduleObject.add("monolithKeybinds", keys);
+            }
+
+            if (!module.getValues().isEmpty()) {
+                moduleObject.add("values", this.serializeValues(module));
+            }
+            jsonObject.add(module.getName(), moduleObject);
+        }
+        return jsonObject;
+    }
+
     @Override
-    public void load() {
-        if (!this.getFile().exists()) {
+    public void load() throws IOException {
+        var file = getFile().toPath();
+        if (Files.isSymbolicLink(file)) throw new IOException("不能加载链接文件");
+        JsonObject data;
+        try (var input = Files.newBufferedReader(file)) {
+            data = JsonParser.parseReader(input).getAsJsonObject();
+        } catch (JsonParseException | IllegalStateException ex) {
+            throw new IOException("配置文件格式错误 " + getName(), ex);
+        }
+        // Validate the complete document before any module can be toggled.
+        JsonObject before = snapshot();
+        boolean known = false;
+        for (String key : before.keySet()) {
+            if (!data.has(key)) continue;
+            known = true;
+            validate(before.get(key), data.get(key), key);
+        }
+        if (!known) throw new IOException("配置中没有可识别的模块");
+        try {
+            apply(data);
+        } catch (RuntimeException ex) {
+            apply(before);
+            throw new IOException("无法应用配置 " + getName(), ex);
+        }
+    }
+
+    private static void validate(JsonElement schema, JsonElement data, String path) throws IOException {
+        if (schema instanceof JsonObject fields && data instanceof JsonObject object) {
+            for (String key : fields.keySet()) {
+                if (object.has(key)) validate(fields.get(key), object.get(key), path + "." + key);
+            }
             return;
         }
+        if (schema instanceof JsonPrimitive expected && data instanceof JsonPrimitive actual) {
+            if (expected.isBoolean() && actual.isBoolean() || expected.isString() && actual.isString()
+                    || expected.isNumber() && actual.isNumber() && Float.isFinite(actual.getAsFloat())) return;
+        }
+        throw new IOException("配置项类型错误 " + path);
+    }
 
-        try (final FileReader fileReader = new FileReader(this.getFile())) {
-            final JsonElement jsonElement = JsonParser.parseReader(fileReader);
-            if (jsonElement == null || !jsonElement.isJsonObject()) {
-                return;
-            }
-            final JsonObject jsonObject = jsonElement.getAsJsonObject();
-
-            for (final Module module : instance.getModuleManager().getModuleMap().values()) {
-                if (!jsonObject.has(module.getName())) {
-                    continue;
+    private void apply(JsonObject jsonObject) {
+        for (final Module module : instance.getModuleManager().getModuleMap().values()) {
+            if (!jsonObject.has(module.getName())) {
+                if (module instanceof MaterialBar && jsonObject.get("HUD") instanceof JsonObject hud) {
+                    // Migrate the old resource selection and anchor, never its implicit enabled state.
+                    JsonObject bar = new JsonObject();
+                    if (hud.get("raindropLayout") instanceof JsonObject layout
+                            && layout.get("Materials") instanceof JsonObject position) {
+                        if (position.has("percentX")) bar.add("percentX", position.get("percentX"));
+                        if (position.has("percentY")) bar.add("percentY", position.get("percentY"));
+                    }
+                    if (hud.get("values") instanceof JsonObject values) bar.add("values", values);
+                    bar.addProperty("enabled", false);
+                    deserializeModule(module, bar);
                 }
-
-                final JsonObject moduleObject = jsonObject.getAsJsonObject(module.getName());
-                this.deserializeModule(module, moduleObject);
+                continue;
             }
-        } catch (final Exception exception) {
-            Client.logger.debug("Failed to load config: {}. Error: {}", this.getName(), exception.getMessage());
+
+            final JsonObject moduleObject = jsonObject.getAsJsonObject(module.getName());
+            this.deserializeModule(module, moduleObject);
         }
     }
 
@@ -115,16 +176,20 @@ public final class ModuleConfig extends Config {
     }
 
     private void deserializeModule(final Module module, final JsonObject moduleObject) {
-        if (moduleObject.has("enabled")) {
-            final boolean shouldEnable = moduleObject.get("enabled").getAsBoolean();
-            module.setEnabled(shouldEnable);
-        }
-
         if (moduleObject.has("key")) {
             module.setKey(moduleObject.get("key").getAsInt());
         }
 
-        if (module instanceof Drag drag) loadPosition(drag, moduleObject);
+        if (module instanceof Drag drag) {
+            loadPosition(drag, moduleObject);
+            if (drag.monolithPosition() != null && moduleObject.get("monolithPosition") instanceof JsonObject pos
+                    && pos.has("percentX") && pos.has("percentY")) {
+                drag.setMonolithPosition(pos.get("percentX").getAsFloat(), pos.get("percentY").getAsFloat());
+            }
+        }
+        if (module instanceof HUD hud && moduleObject.get("monolithKeybinds") instanceof JsonObject keys) {
+            loadPosition(hud.keybinds, keys);
+        }
         if (module instanceof HUD hud && moduleObject.get("raindropLayout") instanceof JsonObject layout) {
             for (var item : hud.raindropItems) {
                 if (layout.get(item.getName()) instanceof JsonObject pos) loadPosition(item, pos);
@@ -138,27 +203,23 @@ public final class ModuleConfig extends Config {
                     continue;
                 }
                 final JsonElement element = valuesObject.get(value.getName());
-                try {
-                    switch (value) {
-                        case BoolValue bool -> bool.setValue(element.getAsBoolean());
-                        case NumberValue num -> num.setValue(element.getAsFloat());
-                        case ModeValue mode -> mode.setValue(element.getAsString());
-                        case ColorValue color -> color.setValue(new java.awt.Color(element.getAsInt()));
-                        case MultiBoolValue multi when element.isJsonObject() -> {
-                            final JsonObject multiObject = element.getAsJsonObject();
-                            for (final BoolValue child : multi.getValues()) {
-                                if (multiObject.has(child.getName())) {
-                                    child.setValue(multiObject.get(child.getName()).getAsBoolean());
-                                }
+                switch (value) {
+                    case BoolValue bool -> bool.setValue(element.getAsBoolean());
+                    case NumberValue num -> num.setValue(element.getAsFloat());
+                    case ModeValue mode -> mode.setValue(element.getAsString());
+                    case ColorValue color -> color.setValue(new java.awt.Color(element.getAsInt()));
+                    case MultiBoolValue multi when element.isJsonObject() -> {
+                        final JsonObject multiObject = element.getAsJsonObject();
+                        for (final BoolValue child : multi.getValues()) {
+                            if (multiObject.has(child.getName())) {
+                                child.setValue(multiObject.get(child.getName()).getAsBoolean());
                             }
                         }
-                        default -> {}
                     }
-                } catch (final Exception exception) {
-                    Client.logger.debug("Failed to load value {}: {}", value.getName(), exception.getMessage());
+                    default -> {}
                 }
             }
         }
+        if (moduleObject.has("enabled")) module.setEnabled(moduleObject.get("enabled").getAsBoolean());
     }
-
 }

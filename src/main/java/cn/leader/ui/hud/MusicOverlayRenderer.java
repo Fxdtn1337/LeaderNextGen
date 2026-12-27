@@ -38,11 +38,6 @@ public final class MusicOverlayRenderer implements IMinecraft {
 
     public static float draw(Canvas canvas, boolean spatialLyrics, boolean coldMist, boolean terrain, boolean violet,
                              float left, float top, float width) {
-        return draw(canvas, spatialLyrics, coldMist, terrain, violet, false, left, top, width);
-    }
-
-    public static float draw(Canvas canvas, boolean spatialLyrics, boolean coldMist, boolean terrain, boolean violet,
-                             boolean monolith, float left, float top, float width) {
         String title = CloudMusic.title();
         boolean preview = title.isBlank();
         if (preview && !(mc.gui.screen() instanceof ChatScreen)) return 0;
@@ -51,34 +46,31 @@ public final class MusicOverlayRenderer implements IMinecraft {
         boolean attached = !coldMist && showLyrics && spatialLyrics && !mc.options.getCameraType().isFirstPerson()
                 && drawSpatialLyrics(canvas, lyrics, width);
         boolean inCard = showLyrics && !attached;
-        boolean compact = terrain || violet || monolith;
-        float baseHeight = monolith ? 32F : compact ? 29F : 36F;
+        boolean compact = terrain || violet;
+        float baseHeight = compact ? 29F : 36F;
         float height = coldMist ? 49F : baseHeight + (inCard ? 28F : 0F);
         if (terrain) PanelRenderer.terrainPanel(canvas, left, top, width, height, 1F);
         else if (violet) VioletTheme.panel(canvas, left, top, width, height, 0.94F);
-        else if (monolith) MonolithTheme.panel(canvas, left, top, width, height, 1F, true);
         else if (coldMist) ColdMist.panel(canvas, left, top, width, height, 1F, preview ? 0.65F : CloudMusic.playbackProgress());
         else Atmosphere.glass(canvas, left, top, width, height, 4, 0.85F);
-        drawCover(canvas, left + 5, top + (monolith ? 5.5F : compact ? 4F : 5F), compact ? 21F : 26F, monolith);
+        drawCover(canvas, left + 5, top + (compact ? 4F : 5F), compact ? 21F : 26F, false);
         float textX = left + (compact ? 31F : 36F);
-        float textWidth = left + width - textX - (compact ? 6F : 6F);
-        int foreground = terrain ? TerrainTheme.TEXT : violet ? VioletTheme.TEXT : monolith ? MonolithTheme.TEXT : Atmosphere.WHITE;
-        int secondary = terrain ? TerrainTheme.MUTED : violet ? VioletTheme.MUTED : monolith ? MonolithTheme.MUTED : Atmosphere.MIST;
-        text(0, canvas, violet ? VioletTheme.semibold(8F) : monolith ? MonolithTheme.semibold(8F) : Fonts.semibold(8),
-                preview ? "Music Overlay" : title, textX, top + (monolith ? 8.5F : compact ? 6.5F : 8F), textWidth, foreground);
-        text(1, canvas, violet ? VioletTheme.font(7F) : monolith ? MonolithTheme.regular(6.8F) : Fonts.regular(7),
-                CloudMusic.artist(), textX, top + (monolith ? 16F : compact ? 14F : 17F), textWidth, secondary);
+        float textWidth = left + width - textX - 6F;
+        int foreground = terrain ? TerrainTheme.TEXT : violet ? VioletTheme.TEXT : Atmosphere.WHITE;
+        int secondary = terrain ? TerrainTheme.MUTED : violet ? VioletTheme.MUTED : Atmosphere.MIST;
+        text(0, canvas, violet ? VioletTheme.semibold(8F) : Fonts.semibold(8),
+                preview ? "Music Overlay" : title, textX, top + (compact ? 6.5F : 8F), textWidth, foreground);
+        text(1, canvas, violet ? VioletTheme.font(7F) : Fonts.regular(7),
+                CloudMusic.artist(), textX, top + (compact ? 14F : 17F), textWidth, secondary);
         updateTime();
-        text(2, canvas, terrain ? TerrainTheme.mono(6F) : monolith ? MonolithTheme.mono(6.2F) : Fonts.number(6), timeLabel, textX,
-                top + (monolith ? 23F : compact ? 21F : 25F), textWidth, monolith ? MonolithTheme.SUBTLE : secondary);
+        text(2, canvas, terrain ? TerrainTheme.mono(6F) : Fonts.number(6), timeLabel, textX,
+                top + (compact ? 21F : 25F), textWidth, secondary);
         if (!coldMist) {
-            float barY = top + (monolith ? 27.5F : compact ? 25.5F : 30F);
-            float barH = monolith ? 1.5F : 0.8F;
-            SkiaRender.rect(canvas, textX, barY, textWidth, barH,
-                    terrain ? TerrainTheme.RULE : monolith ? MonolithTheme.TRACK : 0x428897AA);
+            float barY = top + (compact ? 25.5F : 30F);
+            SkiaRender.rect(canvas, textX, barY, textWidth, 0.8F, terrain ? TerrainTheme.RULE : 0x428897AA);
             float progress = CloudMusic.playbackProgress();
-            if (progress > 0F) SkiaRender.rect(canvas, textX, barY, textWidth * progress, barH,
-                    terrain ? TerrainTheme.ACCENT : violet ? VioletTheme.accent(0) : monolith ? MonolithTheme.ACCENT : Atmosphere.WHITE);
+            if (progress > 0F) SkiaRender.rect(canvas, textX, barY, textWidth * progress, 0.8F,
+                    terrain ? TerrainTheme.ACCENT : violet ? VioletTheme.accent(0) : Atmosphere.WHITE);
         }
         if (coldMist) {
             float phase = lyrics.transition();
@@ -93,12 +85,52 @@ public final class MusicOverlayRenderer implements IMinecraft {
                         SkiaRender.alpha(ColdMist.TEXT, alpha));
             }
         } else if (inCard) {
-            if (monolith) {
-                SkiaRender.rect(canvas, left + 5F, top + baseHeight, width - 10F, 0.5F, MonolithTheme.RULE);
-            }
-            drawLyrics(canvas, lyrics, left + 6, top + baseHeight + (monolith ? 2F : 0F), width - 12, false);
+            drawLyrics(canvas, lyrics, left + 6, top + baseHeight, width - 12, false);
         }
         return height;
+    }
+
+    public static void drawMonolith(Canvas canvas, boolean spatialLyrics, float left, float top, float width) {
+        var lyrics = CloudMusic.lyricFrame();
+        boolean showLyrics = !lyrics.current().isBlank() || !lyrics.next().isBlank();
+        boolean attached = showLyrics && spatialLyrics && !mc.options.getCameraType().isFirstPerson()
+                && drawSpatialLyrics(canvas, lyrics, width);
+        MonolithTheme.panel(canvas, left, top, width, 51F, 1F, true);
+        SkiaRender.blurredRoundRect(canvas, left + 3F, top + 4F, 41F, 43F, 4F, 12F, 0x6600A9B8);
+        drawCover(canvas, left + 6F, top + 6F, 39F, true);
+        float x = left + 51F, measure = width - 57F;
+        if (!showLyrics || attached) {
+            String title = CloudMusic.title();
+            updateTime();
+            text(0, canvas, MonolithTheme.semibold(6.6F), title.isBlank() ? "Music Overlay" : title,
+                    x, top + 12F, measure, MonolithTheme.TEXT);
+            text(1, canvas, MonolithTheme.medium(5.5F), CloudMusic.artist(), x, top + 22F, measure, MonolithTheme.MUTED);
+            text(2, canvas, MonolithTheme.medium(5F), timeLabel, x, top + 33F, measure, MonolithTheme.MUTED);
+            SkiaRender.roundRect(canvas, x, top + 40F, measure, 1.4F, 0.7F, MonolithTheme.TRACK);
+            MonolithTheme.spectrum(canvas, x, top + 40F, measure * CloudMusic.playbackProgress(), 1.4F, 1F);
+            return;
+        }
+        canvas.save();
+        try {
+            canvas.clipRect(Rect.makeXYWH(x, top + 6F, measure, 39F));
+            var font = MonolithTheme.medium(4.9F);
+            float offset = 1F - lyrics.transition();
+            for (int i = -3; i <= 2; i++) {
+                float distance = Math.abs(i + offset);
+                if (distance >= 2.5F) continue;
+                String line = switch (i) {
+                    case -1 -> lyrics.previous();
+                    case 0 -> lyrics.current();
+                    case 1 -> lyrics.next();
+                    default -> CloudMusic.lyric(i);
+                };
+                float opacity = 1F - 0.5F * Math.min(1F, distance) - 0.18F * Math.max(0F, distance - 1F);
+                text(i + 3, canvas, font, line, x, top + 25.5F + 7.8F * (i + offset), measure,
+                        SkiaRender.alpha(MonolithTheme.TEXT, opacity));
+            }
+        } finally {
+            canvas.restore();
+        }
     }
 
     public static float raindropHeight(CloudMusic.LyricFrame lyrics) {

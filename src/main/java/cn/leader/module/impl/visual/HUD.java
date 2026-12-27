@@ -11,6 +11,9 @@ import cn.leader.module.value.impl.ModeValue;
 import cn.leader.module.value.impl.MultiBoolValue;
 import cn.leader.module.value.impl.NumberValue;
 import cn.leader.ui.hud.Drag;
+import cn.leader.ui.hud.MonolithKeybinds;
+import cn.leader.ui.hud.MonolithItems;
+import cn.leader.module.impl.movement.Scaffold;
 import cn.leader.ui.hud.ColdMist;
 import cn.leader.ui.hud.RaindropGlass;
 import cn.leader.ui.hud.RaindropContainer;
@@ -47,12 +50,13 @@ public class HUD extends Module {
     public final BoolValue ownNameTag = new BoolValue("Self Name Tag", true, RaindropTheme::active);
     public final List<RaindropItems> raindropItems = List.of(
             new RaindropItems(RaindropItems.Kind.EQUIPMENT),
-            new RaindropItems(RaindropItems.Kind.MATERIALS),
             new RaindropItems(RaindropItems.Kind.BLOCKS));
     private final MultiBoolValue cards = new MultiBoolValue("Raindrop Cards", RaindropTheme::active,
             raindropItems.stream().map(item -> new BoolValue(item.getName(), true)).toArray(BoolValue[]::new));
-    public final MultiBoolValue resources = new MultiBoolValue("Resources",
-            () -> RaindropTheme.active() && cards.isEnabled("Materials"), RaindropItems.materialOptions());
+    public final MonolithKeybinds keybinds = new MonolithKeybinds();
+    private final MultiBoolValue monolithCards = new MultiBoolValue("Monolith Cards", this::monolithHotbar,
+            new BoolValue("Keybinds", true), new BoolValue("Equipment", true), new BoolValue("Blocks", true),
+            new BoolValue("Sidebar", true), new BoolValue("Crosshair", true));
     private final EasingAnimation selectedSlot = new EasingAnimation(Easing.EASE_OUT_QUART, 145);
     private Drag dragged;
     private boolean mouseDown;
@@ -74,6 +78,23 @@ public class HUD extends Module {
         float cardScale = raindrop ? RaindropTheme.cardScale() : 1F;
         float listScale = raindrop ? RaindropTheme.moduleListScale() : 1F;
         boolean monolith = !terrain && !raindrop && MonolithTheme.hudStyle();
+        if (monolith) {
+            listScale = cardScale = MonolithTheme.hudScale();
+            if (monolithCards.isEnabled("Keybinds")) {
+                keybinds.updatePos();
+                keybinds.renderAtScale(event.getCanvas(), cardScale);
+                if (editing && keybinds.width > 0) {
+                    SkiaRender.roundRectOutline(event.getCanvas(), keybinds.getLeft() - 2, keybinds.getTop() - 2,
+                            keybinds.width + 4, keybinds.height + 4, 6F, 1F,
+                            keybinds.dragging ? MonolithTheme.ACCENT : MonolithTheme.BORDER_STRONG);
+                }
+            }
+            if (customSidebar() && ColdMist.sidebarBottom() > 0) {
+                float left = ColdMist.sidebarLeft() - 4F, top = ColdMist.sidebarTop() - 2F;
+                MonolithTheme.panel(event.getCanvas(), left, top, mc.getWindow().getGuiScaledWidth() - left,
+                        ColdMist.sidebarBottom() - top + 2F, 1F, true);
+            }
+        }
         if (!editing) stopDragging();
         if (customHotbar()) {
             var window = mc.getWindow();
@@ -141,7 +162,8 @@ public class HUD extends Module {
             return;
         }
         if (dragged != null) {
-            boolean visible = dragged instanceof RaindropItems item
+            boolean visible = dragged == keybinds ? monolithHotbar() && monolithCards.isEnabled("Keybinds")
+                    : dragged instanceof RaindropItems item
                     ? RaindropTheme.active() && cards.isEnabled(item.getName()) && item.canDisplay() : dragged.isEnabled();
             if (!visible || dragged.positionLocked()) {
                 stopDragging();
@@ -149,6 +171,14 @@ public class HUD extends Module {
             }
             dragged.onChatGUI(event.getMouseX(), event.getMouseY(), true);
         } else if (!mouseDown) {
+            if (monolithHotbar() && monolithCards.isEnabled("Keybinds")) {
+                keybinds.onChatGUI(event.getMouseX(), event.getMouseY(), true);
+                if (keybinds.dragging) {
+                    dragged = keybinds;
+                    mouseDown = true;
+                    return;
+                }
+            }
             if (RaindropTheme.active()) {
                 for (var item : raindropItems) {
                     if (!cards.isEnabled(item.getName()) || !item.canDisplay()) continue;
@@ -231,11 +261,51 @@ public class HUD extends Module {
         }
     }
 
-    private static void drawMonolithHotbar(Canvas canvas, float left, float top) {
-        MonolithTheme.panel(canvas, left, top + 1F, 182F, 21F, 1F, true);
-        for (int i = 1; i < 9; i++) {
-            float x = left + 1 + i * 20;
-            SkiaRender.rect(canvas, x, top + 5.5F, 0.6F, 12F, MonolithTheme.RULE);
+    public boolean monolithHotbar() {
+        return !RaindropTheme.active() && !TerrainTheme.active() && MonolithTheme.hudStyle();
+    }
+
+    public boolean customSidebar() {
+        return monolithHotbar() && monolithCards.isEnabled("Sidebar") && customHotbar();
+    }
+
+    public boolean customCrosshair() {
+        return monolithHotbar() && monolithCards.isEnabled("Crosshair") && customHotbar();
+    }
+
+    private void drawMonolithHotbar(Canvas canvas, float left, float top) {
+        MonolithTheme.panel(canvas, left, top, 182F, 22F, 1F, true);
+        selectedSlot.run(mc.player.getInventory().getSelectedSlot());
+        float slot = left + 1F + 20F * (float) selectedSlot.getValue();
+        SkiaRender.blurredRoundRect(canvas, slot, top + 1, 20, 20, 4, 9, 0x6900B6CF);
+        SkiaRender.roundRect(canvas, slot, top + 1, 20, 20, 4, 0xA0009CAE);
+        boolean rightHand = mc.player.getMainArm() == HumanoidArm.RIGHT;
+        boolean offhand = !mc.player.getOffhandItem().isEmpty();
+        if (offhand) MonolithTheme.panel(canvas, rightHand ? left - 29F : left + 189F, top, 22F, 22F, 1F);
+        boolean equipment = monolithCards.isEnabled("Equipment");
+        boolean blocks = monolithCards.isEnabled("Blocks") && getModule(Scaffold.class).isEnabled();
+        if (!equipment && !blocks) return;
+        var graphics = MonolithItems.graphics();
+        float screen = mc.getWindow().getGuiScaledWidth();
+        if (equipment) {
+            float x = left + 195F + (offhand && !rightHand ? 28F : 0F);
+            float bottom = top + 22F;
+            if (x + 78F > screen - 2F) {
+                x = screen - 80F;
+                bottom = top - 42F;
+            }
+            MonolithItems.equipment(canvas, graphics, mc.player, x, bottom, 1F, screen, false);
+        }
+        if (blocks) {
+            float scale = MonolithTheme.hudScale();
+            canvas.save();
+            try {
+                canvas.scale(scale, scale);
+                MonolithItems.blocks(canvas, graphics, screen / (2F * scale),
+                        mc.getWindow().getGuiScaledHeight() * 0.57F / scale, scale);
+            } finally {
+                canvas.restore();
+            }
         }
     }
 

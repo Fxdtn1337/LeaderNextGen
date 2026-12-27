@@ -14,6 +14,7 @@
     "MixinChatScreen",
     "MixinClientConnection",
     "MixinClientPlayerEntity",
+    "MixinFishingHook",
     "MixinClientWorld",
     "MixinCobwebBlock",
     "MixinContainerScreen",

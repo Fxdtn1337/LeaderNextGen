@@ -43,12 +43,13 @@ public final class ModuleList extends Drag {
         setDescription("Module list");
         percentX = 0.998F;
         percentY = 0.01F;
+        setMonolithPosition(0.993F, 0.013F);
         setEnabled(true);
     }
 
     @Override
     public boolean isRightAnchored() {
-        return percentX > 0.5F;
+        return positionX() > 0.5F;
     }
 
     @Override
@@ -59,14 +60,14 @@ public final class ModuleList extends Drag {
     @Override
     public void updatePos() {
         var window = mc.getWindow();
-        renderX = percentX * window.getGuiScaledWidth();
-        renderY = percentY * window.getGuiScaledHeight();
+        renderX = positionX() * window.getGuiScaledWidth();
+        renderY = positionY() * window.getGuiScaledHeight();
     }
 
     @Override
-    protected void moveHorizontal(float delta, float widthFraction) {
-        float left = percentX - (isRightAnchored() ? widthFraction : 0F) + delta;
-        percentX = left + widthFraction * 0.5F > 0.5F ? left + widthFraction : left;
+    protected float movedX(float delta, float widthFraction) {
+        float left = Math.clamp(positionX() - (isRightAnchored() ? widthFraction : 0F) + delta, 0F, 1F - widthFraction);
+        return left + widthFraction * 0.5F > 0.5F ? left + widthFraction : left;
     }
 
     private String nameOf(Module module) {
@@ -86,34 +87,35 @@ public final class ModuleList extends Drag {
         boolean raindrop = RaindropTheme.active();
         boolean violet = !terrain && !raindrop && (VioletTheme.hudStyle() || style.is(VioletTheme.NAME));
         boolean monolith = !terrain && !raindrop && !violet && (MonolithTheme.hudStyle() || style.is(MonolithTheme.NAME));
-        SkiaFont nameFont = raindrop ? Fonts.bold(fontSize.getValue() * 0.885F)
+        SkiaFont nameFont = raindrop ? Fonts.bold(fontSize.getValue() * RaindropListStyle.NAME_SCALE)
                 : violet ? VioletTheme.font(fontSize.getValue() + 1.5F)
-                : monolith ? MonolithTheme.medium(fontSize.getValue() - 0.5F)
+                : monolith ? MonolithTheme.semibold(fontSize.getValue() * 0.75F)
                 : Fonts.medium(fontSize.getValue());
-        SkiaFont suffixFont = raindrop ? Fonts.semibold(fontSize.getValue() * 0.84F)
+        SkiaFont suffixFont = raindrop ? Fonts.semibold(fontSize.getValue() * RaindropListStyle.SUFFIX_SCALE)
                 : violet ? VioletTheme.font(fontSize.getValue())
-                : monolith ? MonolithTheme.mono(Math.max(6.5F, fontSize.getValue() - 1.5F))
+                : monolith ? MonolithTheme.medium(fontSize.getValue() * 0.75F)
                 : terrain ? TerrainTheme.mono(fontSize.getValue() - 0.5F) : Fonts.regular(fontSize.getValue());
         boolean shadow = terrain || (!monolith && Fonts.shadow());
         HUD hud = instance.getModuleManager().getModule(HUD.class);
         float rowSpacing = hud == null ? 1.5F : hud.rowSpacing.getValue();
 
-        final List<Module> modules = Client.instance.getModuleManager().getModuleMap().values().stream()
+        var visible = Client.instance.getModuleManager().getModuleMap().values().stream()
                 .filter(m -> !m.isHidden() && !(m instanceof HUD) && (m.isEnabled() || m.getAnimation().getValue() > 0.02))
-                .filter(m -> !important.getValue() || (m.getCategory() != Category.Client && m.getCategory() != Category.Visual))
+                .filter(m -> !important.getValue() || (m.getCategory() != Category.Client && m.getCategory() != Category.Visual));
+        if (monolith) {
+            renderMonolith(canvas, visible.toList(), nameFont, suffixFont, rowSpacing);
+            return;
+        }
+        if (raindrop) {
+            renderRaindrop(canvas, visible.toList(), nameFont, suffixFont, hud);
+            return;
+        }
+        final List<Module> modules = visible
                 .sorted(Comparator.comparingDouble((Module m) -> widthOf(m, nameFont, suffixFont)).reversed().thenComparing(Module::getName))
                 .toList();
 
-        if (raindrop) {
-            renderRaindrop(canvas, modules, nameFont, suffixFont, hud);
-            return;
-        }
         if (violet) {
             renderViolet(canvas, modules, nameFont, suffixFont);
-            return;
-        }
-        if (monolith) {
-            renderMonolith(canvas, modules, nameFont, suffixFont, rowSpacing);
             return;
         }
 
@@ -196,48 +198,39 @@ public final class ModuleList extends Drag {
         width = height = 0F;
         if (modules.isEmpty()) return;
         boolean right = isRightAnchored();
-        float rowHeight = fontSize.getValue() * 1.19F;
-        float margin = 4F;
+        float rowHeight = fontSize.getValue() * RaindropListStyle.ROW_SCALE;
+        float margin = 3.4F;
         float padding = RaindropListStyle.PADDING;
-        float textGap = RaindropListStyle.TEXT_GAP;
         float available = screenWidth() - 2F * margin;
         if (available <= padding * 2F) return;
 
         var skia = Client.instance.getSkiaManager();
         var effects = skia.raindropHudEffects();
         var backdrop = skia.hasFrostedCards() ? skia.backdrop() : null;
-        float drawWidth = 0F;
-        for (Module module : modules) {
-            String suffix = suffixOf(module);
-            float textWidth = nameFont.getStringWidth(nameOf(module))
-                    + (suffix.isEmpty() ? 0F : textGap + suffixFont.getStringWidth(suffix));
-            drawWidth = Math.max(drawWidth, textWidth + padding * 2F);
-        }
-        width = Math.min(available, drawWidth);
-        renderX = right ? Math.clamp(renderX, margin + width, screenWidth() - margin)
-                : Math.clamp(renderX, margin, screenWidth() - margin - width);
-        renderY = Math.clamp(renderY, margin, Math.max(margin, screenHeight() - rowHeight - margin));
-
-        List<RaindropListStyle.Row> rows = new ArrayList<>(modules.size());
-        float y = renderY;
-        float phase = RaindropListStyle.phase(System.nanoTime());
-        boolean custom = raindropColors.is("HUD Theme");
+        // Measure the displayed strings once, after casing and clipping, then sort by that same width.
+        List<RaindropListStyle.Label> labels = new ArrayList<>(modules.size());
         for (Module module : modules) {
             module.getAnimation().run(module.isEnabled() ? 1F : 0F);
             float fade = Math.clamp((float) module.getAnimation().getValue(), 0F, 1F);
             if (fade <= 0.04F) continue;
-            float rowH = rowHeight * fade;
+            labels.add(RaindropListStyle.measure(nameFont, suffixFont, nameOf(module), suffixOf(module), available, fade));
+        }
+        if (labels.isEmpty()) return;
+        labels.sort(RaindropListStyle.BY_WIDTH);
+        width = labels.getFirst().width();
+        float left = Math.clamp(getLeft(), margin, Math.max(margin, screenWidth() - margin - width));
+        renderX = right ? left + width : left;
+        renderY = Math.clamp(renderY, margin, Math.max(margin, screenHeight() - rowHeight - margin));
+
+        List<RaindropListStyle.Row> rows = new ArrayList<>(labels.size());
+        float y = renderY;
+        float phase = RaindropListStyle.phase(System.nanoTime());
+        boolean custom = raindropColors.is("HUD Theme");
+        for (var label : labels) {
+            float rowH = rowHeight * label.opacity();
             if (y + rowH > screenHeight() - margin) break;
-            float maxText = width - 2F * padding;
-            String name = fit(nameFont, nameOf(module), maxText);
-            float nameWidth = nameFont.getStringWidth(name);
-            String suffix = fit(suffixFont, suffixOf(module), maxText - nameWidth - textGap);
-            float suffixWidth = suffix.isEmpty() ? 0F : textGap + suffixFont.getStringWidth(suffix);
-            float rowW = nameWidth + suffixWidth + padding * 2F;
-            float slide = (1F - fade) * 7F;
-            float x = right ? renderX - rowW + slide : renderX - slide;
             int customColor = custom ? hud.getColor(rows.size() * 2) : 0;
-            rows.add(new RaindropListStyle.Row(name, suffix, nameWidth, x, y, rowW, rowH, fade, customColor));
+            rows.add(label.place(renderX, y, rowH, right, customColor));
             y += rowH;
         }
         height = y - renderY;
@@ -249,70 +242,75 @@ public final class ModuleList extends Drag {
                 background.getValue() ? hud.backgroundAlpha.getValue() : 0F, effects, backdrop);
     }
 
-    private static String fit(SkiaFont font, String text, float maxWidth) {
-        return maxWidth <= 0F ? "" : VioletTheme.fit(font, text, maxWidth);
-    }
+    private record Line(String name, String suffix, float y, float w, float h, float alpha) {}
 
     private void renderMonolith(Canvas canvas, List<Module> modules, SkiaFont nameFont, SkiaFont suffixFont, float rowSpacing) {
-        float rowHeight = nameFont.getFontHeight() + 4.5F;
-        float gap = Math.max(1.5F, rowSpacing * 0.65F);
-        float inset = 13F;
         boolean right = isRightAnchored();
-
-        float maxWidth = 0F;
-        for (Module module : modules) {
-            maxWidth = Math.max(maxWidth, widthOf(module, nameFont, suffixFont) + inset);
-        }
-        this.width = maxWidth;
-
-        float offsetY = renderY;
-        float contentBottom = renderY;
-        float screenBottom = mc.getWindow().getGuiScaledHeight() - 8F;
-
-        for (Module module : modules) {
+        float step = fontSize.getValue() + Math.max(1.7F, rowSpacing);
+        float padding = 3.3F;
+        float margin = 6F;
+        float available = screenWidth() - 2 * margin;
+        width = height = 0;
+        if (available < 10) return;
+        List<Line> lines = new ArrayList<>(modules.size());
+        renderY = Math.clamp(renderY, margin, Math.max(margin, screenHeight() - step - margin));
+        renderX = Math.clamp(renderX, margin, screenWidth() - margin);
+        for (var module : modules) {
             module.getAnimation().run(module.isEnabled() ? 1 : 0);
-            float progress = (float) module.getAnimation().getValue();
-            if (progress <= 0.02F) continue;
-            if (offsetY + rowHeight > screenBottom) break;
-
-            String name = nameOf(module);
-            String extra = suffixOf(module);
-            float nameW = nameFont.getStringWidth(name);
-            float boxWidth = widthOf(module, nameFont, suffixFont) + inset;
-            float slide = (1F - progress) * (boxWidth + 10F);
-            float x = right ? renderX - boxWidth + slide : renderX - slide;
-            float y = offsetY;
-            contentBottom = Math.max(contentBottom, y + rowHeight);
-
-            if (background.getValue()) {
-                SkiaRender.roundRect(canvas, x, y, boxWidth, rowHeight, MonolithTheme.CONTROL_RADIUS,
-                        SkiaRender.alpha(MonolithTheme.SURFACE, progress));
-                SkiaRender.roundRectOutline(canvas, x + 0.3F, y + 0.3F, boxWidth - 0.6F, rowHeight - 0.6F,
-                        MonolithTheme.CONTROL_RADIUS, 0.65F, SkiaRender.alpha(MonolithTheme.BORDER, progress));
-            }
-
-            if (!bar.is("None")) {
-                float barX = right ? x + boxWidth - 2.0F : x + 0.5F;
-                SkiaRender.verticalGradient(canvas, barX, y + 2.5F, 1.5F, rowHeight - 5.0F, 0.75F,
-                        SkiaRender.alpha(MonolithTheme.ACCENT, progress), SkiaRender.alpha(MonolithTheme.LILAC, progress));
-            }
-
-            float textX = right ? x + 5.5F : x + 7.5F;
-            float centerY = y + rowHeight / 2.0F;
-            nameFont.drawStringCenteredY(canvas, name, textX, centerY,
-                    SkiaRender.alpha(MonolithTheme.TEXT, progress), false);
-            if (!extra.isEmpty()) {
-                float sepX = textX + nameW + 3.0F;
-                SkiaRender.rect(canvas, sepX, centerY - 2.5F, 0.6F, 5.0F,
-                        SkiaRender.alpha(MonolithTheme.BORDER_STRONG, progress));
-                suffixFont.drawStringCenteredY(canvas, extra, sepX + 3.0F, centerY,
-                        SkiaRender.alpha(MonolithTheme.MUTED, progress), false);
-            }
-
-            offsetY += (rowHeight + gap) * progress;
+            float fade = Math.clamp((float) module.getAnimation().getValue(), 0F, 1F);
+            if (fade <= 0.02F) continue;
+            String name = MonolithTheme.displayName(module.getName());
+            if (lowercase.getValue()) name = name.toLowerCase(java.util.Locale.ROOT);
+            name = MonolithTheme.fit(nameFont, name, available - 2 * padding);
+            float nw = nameFont.getStringWidth(name);
+            String extra = MonolithTheme.fit(suffixFont, suffixOf(module), available - 2 * padding - nw - 2);
+            float w = 2 * padding + nw + (extra.isEmpty() ? 0 : suffixFont.getStringWidth(extra) + 2);
+            width = Math.max(width, w);
+            lines.add(new Line(name, extra, 0, w, step * fade, fade));
         }
-
-        this.height = Math.max(0.0F, contentBottom - renderY);
+        lines.sort(Comparator.comparingDouble(Line::w).reversed());
+        float y = renderY;
+        for (int i = 0; i < lines.size(); i++) {
+            Line line = lines.get(i);
+            if (y + line.h > screenHeight() - margin) {
+                lines.subList(i, lines.size()).clear();
+                break;
+            }
+            lines.set(i, new Line(line.name, line.suffix, y, line.w, line.h, line.alpha));
+            y += line.h;
+        }
+        if (lines.isEmpty()) return;
+        height = y - renderY;
+        renderX = right ? Math.max(renderX, margin + width) : Math.min(renderX, screenWidth() - margin - width);
+        if (background.getValue()) {
+            try (Path shape = new Path()) {
+                for (int i = 0; i < lines.size(); i++) {
+                    Line line = lines.get(i);
+                    float x = right ? renderX - line.w : renderX;
+                    float top = i == 0 ? 3.2F : 0;
+                    float bottom = i + 1 == lines.size() ? 3.2F : 0;
+                    float corner = bottom > 0 ? bottom : Math.clamp(line.w - lines.get(i + 1).w, 0F, 3F);
+                    shape.addRRect(RRect.makeXYWH(x, line.y, line.w, line.h, top, top,
+                            right ? bottom : corner, right ? corner : bottom));
+                }
+                PanelRenderer.drawFrostedEffects(canvas, shape, 1F, MonolithTheme.TEAL);
+                try (var ink = new org.jetbrains.skija.Paint().setAntiAlias(true).setColor(MonolithTheme.GLASS)) {
+                    canvas.drawPath(shape, ink);
+                }
+            }
+        }
+        if (bar.is("Glow")) {
+            float edge = right ? renderX - 1 : renderX;
+            SkiaRender.blurredRoundRect(canvas, edge, renderY, 1, height, 0.5F, 4, 0x8000B1CA);
+        }
+        for (Line line : lines) {
+            float x = (right ? renderX - line.w : renderX) + padding;
+            float cy = line.y + line.h * 0.5F;
+            int color = SkiaRender.alpha(MonolithTheme.TEAL, line.alpha);
+            nameFont.drawStringCenteredY(canvas, line.name, x, cy, color, true);
+            if (!line.suffix.isEmpty()) suffixFont.drawStringCenteredY(canvas, line.suffix,
+                    x + nameFont.getStringWidth(line.name) + 2, cy, SkiaRender.alpha(0xFFDADBE0, line.alpha), true);
+        }
     }
 
     private void renderViolet(Canvas canvas, List<Module> modules, SkiaFont nameFont, SkiaFont suffixFont) {

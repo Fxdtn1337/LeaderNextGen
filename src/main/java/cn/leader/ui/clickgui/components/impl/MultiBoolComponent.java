@@ -31,13 +31,13 @@ public final class MultiBoolComponent extends ValueComponent {
         MultiBoolValue multi = (MultiBoolValue) getValue();
         boolean terrain = TerrainTheme.active();
         boolean monolith = !terrain && MonolithTheme.active();
-        SkiaFont font = monolith ? MonolithTheme.regular(7.5F) : Fonts.regular(8.0F);
+        SkiaFont font = monolith ? MonolithTheme.semibold(8F) : Fonts.regular(8.0F);
         boolean hovered = hovered(mouseX, mouseY, x, y, width, HEADER_HEIGHT);
         if (hovered) SkiaRender.roundRect(canvas, x, y, width, HEADER_HEIGHT, monolith ? MonolithTheme.CONTROL_RADIUS : 3.0F,
                 SkiaRender.alpha(monolith ? MonolithTheme.HOVER : 0xFFFFFFFF, (monolith ? 0.65F : 0.035F) * alpha));
 
         font.drawStringCenteredY(canvas, multi.getName(), x + 5.0F, y + HEADER_HEIGHT / 2.0F,
-                SkiaRender.alpha(monolith ? MonolithTheme.MUTED : 0xFFC8C8D0, alpha), false);
+                SkiaRender.alpha(monolith ? MonolithTheme.TEXT : 0xFFC8C8D0, alpha), false);
         String indicator = expanded ? "−" : "+";
         font.drawStringCenteredY(canvas, indicator, x + width - 10.0F, y + HEADER_HEIGHT / 2.0F,
                 SkiaRender.alpha(monolith ? (expanded ? MonolithTheme.ACCENT : MonolithTheme.SUBTLE) : 0xFFA8A8B3, alpha), false);

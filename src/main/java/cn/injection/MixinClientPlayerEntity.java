@@ -6,6 +6,7 @@ import cn.leader.manager.RotationManager;
 import cn.leader.module.impl.combat.KillAura;
 import cn.leader.module.impl.movement.NoSlow;
 import cn.leader.util.IMinecraft;
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.mojang.authlib.GameProfile;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.ClientInput;
@@ -93,10 +94,21 @@ public abstract class MixinClientPlayerEntity extends AbstractClientPlayer imple
         }
     }
 
+    // Only broaden the item-use branch of movement input. Native and packet-only
+    // blocks share its single scale operation, without changing actual item use.
+    @ModifyExpressionValue(method = "modifyInput", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/player/LocalPlayer;isUsingItem()Z"))
+    private boolean leader$useItemForMovement(boolean usingItem) {
+        if (usingItem) return true;
+        KillAura aura = instance.getModuleManager().getModule(KillAura.class);
+        return aura != null && aura.appliesSwordSlowdown();
+    }
+
     @Redirect(method = "modifyInput", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/phys/Vec2;scale(F)Lnet/minecraft/world/phys/Vec2;", ordinal = 1))
     private Vec2 itemUseSlowdown(final Vec2 move, final float multiplier) {
         KillAura aura = instance.getModuleManager().getModule(KillAura.class);
-        float baseMultiplier = aura != null && aura.requiresBlockSlowdown() ? aura.blockSlowdownMultiplier() : multiplier;
+        float baseMultiplier = aura != null && (aura.appliesSwordSlowdown() || aura.requiresBlockSlowdown())
+                ? aura.blockSlowdownMultiplier() : multiplier;
         final SlowEvent event = new SlowEvent(baseMultiplier, baseMultiplier);
         instance.getEventManager().call(event);
 
@@ -108,11 +120,20 @@ public abstract class MixinClientPlayerEntity extends AbstractClientPlayer imple
     }
 
     @Inject(method = "isSlowDueToUsingItem", at = @At("RETURN"), cancellable = true)
-    private void allowBlockSprint(CallbackInfoReturnable<Boolean> cir) {
-        if (!cir.getReturnValueZ()) return;
+    private void allowItemSprint(CallbackInfoReturnable<Boolean> cir) {
         KillAura aura = instance.getModuleManager().getModule(KillAura.class);
+        if (aura != null && aura.isEnabled()) {
+            if (aura.allowsItemSprint()) {
+                cir.setReturnValue(false);
+            } else if (!isUsingItem() && aura.appliesSwordSlowdown()) {
+                // Legacy packet-only blocks have no native use stack to query.
+                cir.setReturnValue(!aura.swordAllowsNativeSprint());
+            }
+            return;
+        }
+        if (!cir.getReturnValueZ()) return;
         NoSlow noSlow = instance.getModuleManager().getModule(NoSlow.class);
-        if ((aura != null && aura.requiresBlockSlowdown()) || (noSlow != null && noSlow.allowsSwordSprint())) {
+        if (noSlow != null && noSlow.allowsSwordSprint()) {
             cir.setReturnValue(false);
         }
     }

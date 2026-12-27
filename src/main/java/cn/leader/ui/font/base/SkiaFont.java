@@ -83,7 +83,7 @@ public class SkiaFont {
         }
     }
 
-    private float centeredBaseline(float centerY) {
+    public float centeredBaseline(float centerY) {
         float fallbackTop = -fallbackAscent + fallbackShift;
         float fallbackBottom = fallbackDescent + fallbackShift;
         float top = fallback == null ? -ascent : Math.min(-ascent, fallbackTop);

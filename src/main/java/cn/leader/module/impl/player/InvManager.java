@@ -1012,6 +1012,7 @@ public final class InvManager extends Module {
     }
 
     private boolean shouldPauseForModules() {
+        if (mc.gui.screen() == null && ItemUtils.bowSelected(mc.player)) return true;
         boolean silent = this.mode.is("Silent");
         return ((silent || this.pauseOnKillAura.getValue()) && killAuraBusy(silent))
                 || ((silent || this.pauseOnScaffold.getValue()) && scaffoldEnabled());

@@ -5,6 +5,7 @@ import cn.leader.event.impl.Render3DEvent;
 import cn.leader.event.impl.RenderSkiaEvent;
 import cn.leader.module.impl.visual.ESP;
 import cn.leader.module.impl.visual.NoHurtCam;
+import cn.leader.module.impl.visual.TargetESP;
 import cn.leader.ui.menu.BailuMenuScreen;
 import cn.leader.util.IMinecraft;
 import cn.leader.util.render.RaindropGlow;
@@ -15,6 +16,7 @@ import net.minecraft.client.renderer.state.level.CameraRenderState;
 import com.mojang.blaze3d.vertex.PoseStack;
 import org.joml.Matrix4f;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
@@ -22,6 +24,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(GameRenderer.class)
 public abstract class MixinGameRenderer implements IMinecraft {
+    @Unique private final Matrix4f leader$worldProjection = new Matrix4f();
 
     @Inject(method = "render", at = @At("HEAD"))
     private void clearEspFrame(DeltaTracker tickCounter, boolean tick, CallbackInfo ci) {
@@ -36,6 +39,7 @@ public abstract class MixinGameRenderer implements IMinecraft {
             target = "Lnet/minecraft/client/renderer/ProjectionMatrixBuffer;getBuffer(Lorg/joml/Matrix4f;)Lcom/mojang/blaze3d/buffers/GpuBufferSlice;"),
             index = 0)
     private Matrix4f captureEspProjection(Matrix4f projection) {
+        leader$worldProjection.set(projection);
         ESP esp = instance.getModuleManager().getModule(ESP.class);
         if (esp != null && esp.isEnabled()) {
             GameRenderer renderer = (GameRenderer) (Object) this;
@@ -46,6 +50,12 @@ public abstract class MixinGameRenderer implements IMinecraft {
 
     @Inject(method = "renderLevel", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/LevelRenderer;render(Lcom/mojang/blaze3d/resource/GraphicsResourceAllocator;Lnet/minecraft/client/DeltaTracker;ZLnet/minecraft/client/renderer/state/level/CameraRenderState;Lorg/joml/Matrix4fc;Lcom/mojang/blaze3d/buffers/GpuBufferSlice;Lorg/joml/Vector4f;Z)V", shift = At.Shift.AFTER))
     private void renderWorld(DeltaTracker tickCounter, CallbackInfo ci) {
+        var target = instance.getModuleManager().getModule(TargetESP.class);
+        if (target.isEnabled()) {
+            GameRenderer renderer = (GameRenderer) (Object) this;
+            target.drawLight(renderer.mainRenderTarget(), renderer.gameRenderState().levelRenderState.cameraRenderState,
+                    leader$worldProjection, tickCounter.getGameTimeDeltaPartialTick(true));
+        }
         instance.getEventManager().call(new Render3DEvent(new PoseStack(), tickCounter.getGameTimeDeltaPartialTick(true)));
     }
 

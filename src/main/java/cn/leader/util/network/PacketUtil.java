@@ -1,6 +1,7 @@
 package cn.leader.util.network;
 
 import cn.leader.util.IMinecraft;
+import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientGamePacketListener;
 
@@ -8,6 +9,27 @@ import java.util.ArrayList;
 
 public final class PacketUtil implements IMinecraft {
     private static final ArrayList<Packet<?>> packets = new ArrayList<>();
+    private static Connection batch;
+
+    /** Keep a synchronous group of client actions in one flush, preserving all packet events. */
+    public static void batchActions(Runnable actions) {
+        if (batch != null || mc.getConnection() == null) {
+            actions.run();
+            return;
+        }
+        Connection connection = mc.getConnection().getConnection();
+        batch = connection;
+        try {
+            actions.run();
+        } finally {
+            batch = null;
+            connection.flushChannel();
+        }
+    }
+
+    public static boolean batching(Object connection) {
+        return mc != null && mc.isSameThread() && batch == connection;
+    }
 
     public static void sendPacket(Packet<?> packet) {
         if (mc.getConnection() == null) return;

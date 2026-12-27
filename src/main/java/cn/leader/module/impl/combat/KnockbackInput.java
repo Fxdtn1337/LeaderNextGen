@@ -15,6 +15,10 @@ final class KnockbackInput {
             new Vec2(DIAGONAL, -DIAGONAL), new Vec2(-DIAGONAL, -DIAGONAL)
     };
 
+    static boolean sprintReady(boolean sprinting, boolean sprintKey, float forward, boolean allowed) {
+        return allowed && (sprinting || sprintKey && forward > 0F);
+    }
+
     static Choice choose(Vec3 motion, Vec2 current, float yaw, float walkAcceleration,
                          float sprintAcceleration, boolean counterMove, boolean canSprintJump) {
         Vec3 jumpBoost = Vec3.directionFromRotation(0F, yaw).scale(SPRINT_JUMP_BOOST);

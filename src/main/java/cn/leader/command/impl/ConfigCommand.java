@@ -2,90 +2,80 @@ package cn.leader.command.impl;
 
 import cn.leader.Client;
 import cn.leader.command.Command;
-import cn.leader.config.Config;
-import cn.leader.config.impl.ModuleConfig;
+import cn.leader.ui.clickgui.ConfigScreen;
 import cn.leader.util.Util;
 import net.minecraft.ChatFormatting;
+import net.minecraft.client.Minecraft;
 
-import java.util.ArrayList;
+import java.io.IOException;
 import java.util.List;
+import java.util.Locale;
 
 public final class ConfigCommand extends Command {
+    private static final List<String> ACTIONS = List.of("open", "list", "save", "load", "rename", "delete");
 
     public ConfigCommand() {
-        super(".config <load/save/list/delete> [name]", "config", "cfg");
+        super(".cfg [open/list/save/load/rename/delete] [name] [newName]", "config", "cfg");
     }
 
     @Override
-    public void execute(final String[] arguments) {
-        if (arguments.length < 2) {
-            Util.log(this.getUsage());
+    public void execute(String[] args) {
+        var manager = Client.instance.getConfigManager();
+        String action = args.length > 1 ? args[1].toLowerCase(Locale.ROOT) : "open";
+        String name = args.length > 2 ? args[2] : "default";
+        int expected = switch (action) {
+            case "rename" -> 4;
+            case "delete" -> 3;
+            case "save", "load" -> args.length == 2 ? 2 : 3;
+            default -> args.length == 1 ? 1 : 2;
+        };
+        if (args.length != expected) {
+            Util.log(getUsage());
             return;
         }
-
-        final String action = arguments[1].toLowerCase();
-
-        switch (action) {
-            case "list" -> {
-                Util.log(ChatFormatting.BLUE + "Available configs:");
-                for (final Config config : Client.instance.getConfigManager().getConfigs()) {
-                    Util.log("- " + config.getName());
+        try {
+            switch (action) {
+                case "open" -> {
+                    var mc = Minecraft.getInstance();
+                    mc.schedule(() -> mc.setScreenAndShow(new ConfigScreen(null)));
                 }
+                case "list" -> {
+                    List<String> names = manager.names();
+                    Util.log(names.isEmpty() ? "还没有已保存的配置" : String.join(", ", names));
+                }
+                case "save" -> {
+                    manager.save(name);
+                    Util.log("已保存配置 " + name);
+                }
+                case "load" -> {
+                    manager.load(name);
+                    Util.log("已加载配置 " + name);
+                }
+                case "rename" -> {
+                    manager.rename(name, args[3]);
+                    Util.log("已重命名为 " + args[3]);
+                }
+                case "delete" -> {
+                    manager.delete(name);
+                    Util.log("已删除配置 " + name);
+                }
+                default -> Util.log(getUsage());
             }
-
-            case "save" -> {
-                if (arguments.length < 3) {
-                    final Config defaultConfig = Client.instance.getConfigManager().getConfig("Modules");
-                    if (defaultConfig != null) {
-                        defaultConfig.save();
-                        Util.log("Saved default configuration.");
-                    }
-                    return;
-                }
-
-                final String configName = arguments[2];
-                Config targetConfig = Client.instance.getConfigManager().getConfig(configName);
-
-                if (targetConfig == null) {
-                    targetConfig = new ModuleConfig(configName);
-                    Client.instance.getConfigManager().addConfigs(targetConfig);
-                }
-
-                targetConfig.save();
-                Util.log(String.format("Saved configuration to " + ChatFormatting.GREEN + "%s.json", configName));
-            }
-
-            case "load" -> {
-                if (arguments.length < 3) {
-                    Util.log("Usage: .cfg load <name>");
-                    return;
-                }
-
-                final String configName = arguments[2];
-                final Config targetConfig = Client.instance.getConfigManager().getConfig(configName);
-
-                if (targetConfig != null) {
-                    targetConfig.load();
-                    Util.log("Loaded config: " + ChatFormatting.AQUA + targetConfig.getName());
-                } else {
-                    Util.log(ChatFormatting.RED + "Config not found in memory: " + configName);
-                }
-            }
+        } catch (IOException | IllegalArgumentException ex) {
+            Util.log(ChatFormatting.RED + ex.getMessage());
         }
     }
 
     @Override
-    public List<String> getCompletions(final String[] arguments) {
-        final List<String> completions = new ArrayList<>();
-        if (arguments.length == 2) {
-            completions.add("load");
-            completions.add("save");
-            completions.add("list");
-        } else if (arguments.length == 3) {
-            for (final Config config : Client.instance.getConfigManager().getConfigs()) {
-                completions.add(config.getName());
+    public List<String> getCompletions(String[] args) {
+        if (args.length == 2) return ACTIONS;
+        if (args.length == 3) {
+            try {
+                return Client.instance.getConfigManager().names();
+            } catch (IOException ignored) {
+                return List.of();
             }
         }
-        return completions;
+        return List.of();
     }
 }

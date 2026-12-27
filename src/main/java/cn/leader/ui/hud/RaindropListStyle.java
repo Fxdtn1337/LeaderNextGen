@@ -4,6 +4,7 @@ import cn.leader.ui.font.base.SkiaFont;
 import cn.leader.ui.skia.Backdrop;
 import cn.leader.util.render.ColorUtil;
 import cn.leader.util.render.SkiaRender;
+import cn.leader.util.render.VioletTheme;
 import org.jetbrains.skija.Canvas;
 import org.jetbrains.skija.Data;
 import org.jetbrains.skija.FilterTileMode;
@@ -17,11 +18,15 @@ import org.jetbrains.skija.Shader;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Comparator;
 import java.util.List;
 
 public final class RaindropListStyle {
-    public static final float PADDING = 3.8F;
-    public static final float TEXT_GAP = 2.5F;
+    public static final float NAME_SCALE = 0.825F;
+    public static final float SUFFIX_SCALE = 0.79F;
+    public static final float ROW_SCALE = 1.12F;
+    public static final float PADDING = 3.15F;
+    private static final float TEXT_GAP = 2.25F;
     private static final long SWEEP_NANOS = 2_200_000_000L;
     private static final float ROW_PHASE = 0.515F;
     private static final String INK = """
@@ -37,7 +42,7 @@ public final class RaindropListStyle {
                 float row = (pos.y - sweep.x) * sweep.y;
                 float crest = smoothstep(0.32, 0.94, 0.5 + 0.5 * cos(sweep.z + sweep.w * row));
                 float shadow = 1.0 - smoothstep(0.16, 0.46, luma);
-                float brightness = mix(0.11 + 0.81 * crest, 0.70 + 0.29 * crest, shadow);
+                float brightness = mix(0.10 + 0.29 * crest, 0.42 + 0.27 * crest, shadow);
                 half3 navy = half3(0.088, 0.151, 0.235);
                 half3 silver = mix(half3(0.730, 0.849, 0.926), half3(0.869, 0.886, 0.966), half(crest));
                 return half4(mix(navy, silver, half(brightness)), 1);
@@ -45,6 +50,25 @@ public final class RaindropListStyle {
             """;
     private static RuntimeEffect ink;
     private static boolean shaderUnavailable;
+
+    public record Label(String name, String suffix, float nameWidth, float width, float opacity) {
+        public Row place(float anchor, float y, float height, boolean right, int color) {
+            return new Row(name, suffix, nameWidth, right ? anchor - width : anchor, y, width, height, opacity, color);
+        }
+    }
+
+    public static final Comparator<Label> BY_WIDTH = Comparator.comparingDouble(Label::width)
+            .reversed().thenComparing(Label::name);
+
+    public static Label measure(SkiaFont main, SkiaFont detail, String name, String suffix,
+                                float available, float opacity) {
+        float limit = available - 2 * PADDING;
+        name = VioletTheme.fit(main, name, limit);
+        float nameWidth = main.getStringWidth(name);
+        suffix = VioletTheme.fit(detail, suffix, limit - nameWidth - TEXT_GAP);
+        float suffixWidth = suffix.isEmpty() ? 0F : TEXT_GAP + detail.getStringWidth(suffix);
+        return new Label(name, suffix, nameWidth, nameWidth + suffixWidth + 2 * PADDING, opacity);
+    }
 
     public record Row(String name, String suffix, float nameWidth, float x, float y, float width,
                       float height, float opacity, int customColor) {}
@@ -78,7 +102,7 @@ public final class RaindropListStyle {
         }
         if (effects.glowAlpha() > 0F) {
             float sigma = Math.clamp(effects.glowRadius() * 0.104F, 0.42F, 2.8F);
-            drawFiltered(canvas, bounds, sigma, effects.glowAlpha(), () -> {
+            drawFiltered(canvas, bounds, sigma, effects.glowAlpha() * 0.68F, () -> {
                 for (Row row : rows) {
                     float wave = rowSweep(row, top, nominalHeight, phase);
                     labels(canvas, row, main, suffix, customColors ? row.customColor() : halo(wave), suffix(wave),
@@ -91,7 +115,8 @@ public final class RaindropListStyle {
             for (Row row : rows) {
                 float wave = rowSweep(row, top, nominalHeight, phase);
                 int color = customColors ? row.customColor() : ink(wave);
-                labels(canvas, row, main, suffix, color, suffix(wave), row.opacity(), center(row), foreground, 1F);
+                labels(canvas, row, main, suffix, color, suffix(wave), row.opacity(), center(row), foreground,
+                        customColors ? 1F : 0.66F);
             }
         }
     }
@@ -111,7 +136,7 @@ public final class RaindropListStyle {
 
     private static void labels(Canvas canvas, Row row, SkiaFont main, SkiaFont suffixFont, int mainColor,
                                int suffixColor, float opacity, float center, Shader foreground, float suffixAlpha) {
-        boolean clipped = row.opacity() < 0.82F;
+        boolean clipped = row.opacity() < 0.99F;
         if (clipped) canvas.save();
         try {
             if (clipped) canvas.clipRect(Rect.makeXYWH(row.x(), row.y(), row.width(), row.height()));
@@ -122,7 +147,7 @@ public final class RaindropListStyle {
                 main.drawShadedCenteredY(canvas, row.name(), x, center, foreground, opacity);
             }
             if (!row.suffix().isEmpty()) {
-                suffixFont.drawStringCenteredY(canvas, row.suffix(), x + row.nameWidth() + TEXT_GAP, center,
+                suffixFont.drawString(canvas, row.suffix(), x + row.nameWidth() + TEXT_GAP, main.centeredBaseline(center),
                         SkiaRender.alpha(suffixColor, opacity * suffixAlpha), false);
             }
         } finally {
@@ -136,7 +161,7 @@ public final class RaindropListStyle {
         try (Path shape = new Path(); Paint fill = new Paint().setAntiAlias(true)) {
             for (int i = 0; i < rows.size(); i++) {
                 Row row = rows.get(i);
-                float r = Math.min(2.5F, row.height() / 3F);
+                float r = Math.min(1.4F, row.height() / 3F);
                 float top = i == 0 ? r : 0F;
                 float bottom = i == rows.size() - 1 ? r : 0F;
                 shape.addRRect(RRect.makeXYWH(row.x(), row.y(), row.width(), row.height(), top, top, bottom, bottom));
@@ -176,7 +201,7 @@ public final class RaindropListStyle {
 
     public static int ink(float wave) {
         // Readable tint if the user disables the scene sample.
-        return ColorUtil.interpolate(0xFF819BB7, 0xFFD7E5F0, wave);
+        return ColorUtil.interpolate(0xFF5F778C, 0xFFA1A9BE, wave);
     }
 
     public static int halo(float wave) {

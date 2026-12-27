@@ -6,6 +6,7 @@ import cn.leader.module.value.impl.MultiBoolValue;
 import cn.leader.ui.font.base.SkiaFont;
 import cn.leader.ui.hud.ColdMist;
 import cn.leader.ui.hud.Drag;
+import cn.leader.ui.hud.MonolithTable;
 import cn.leader.ui.hud.RaindropGlass;
 import cn.leader.util.render.Fonts;
 import cn.leader.util.render.MonolithTheme;
@@ -41,6 +42,7 @@ public final class InfoHUD extends Drag {
         setDescription("FPS / ping / coordinates / speed");
         percentX = 0.01F;
         percentY = 0.08F;
+        setMonolithPosition(0.007F, 0.63F);
         setEnabled(true);
     }
 
@@ -78,79 +80,63 @@ public final class InfoHUD extends Drag {
             return;
         }
 
+        if (monolith) {
+            var entries = rows.stream().map(row -> new MonolithTable.Row(row[0], row[1], MonolithTheme.TEXT)).toList();
+            MonolithTable.draw(this, canvas, MonolithTable.Icon.BARS, "Session", entries,
+                    header.getValue(), background.getValue());
+            return;
+        }
         SkiaFont label = violet ? VioletTheme.font(8F)
-                : monolith ? MonolithTheme.mono(6.8F)
                 : Fonts.regular(terrain ? 7.5F : 8.5F);
         SkiaFont value = violet ? VioletTheme.font(8F)
-                : monolith ? MonolithTheme.mono(7.2F)
                 : terrain ? TerrainTheme.mono(7.5F) : Fonts.number(8.5F);
-        boolean shadow = terrain || (!monolith && Fonts.shadow());
+        boolean shadow = terrain || Fonts.shadow();
 
-        float padding = terrain ? 4F : violet || monolith ? 6F : 7F;
-        float rowHeight = terrain ? 11F : monolith ? 12.5F : violet ? 13F : 15F;
-        float headerHeight = header.getValue() ? (terrain ? 11F : monolith ? 13F : violet ? 14F : 17F) : 0F;
-        float marker = terrain || violet || monolith ? 0F : 6F;
+        float padding = terrain ? 4F : violet ? 6F : 7F;
+        float rowHeight = terrain ? 11F : violet ? 13F : 15F;
+        float headerHeight = header.getValue() ? (terrain ? 11F : violet ? 14F : 17F) : 0F;
+        float marker = terrain || violet ? 0F : 6F;
 
         float labelWidth = 0;
         float valueWidth = 0;
         for (String[] row : rows) {
-            String l = monolith ? row[0].toUpperCase(java.util.Locale.ROOT) : row[0];
-            labelWidth = Math.max(labelWidth, label.getStringWidth(l));
+            labelWidth = Math.max(labelWidth, label.getStringWidth(row[0]));
             valueWidth = Math.max(valueWidth, value.getStringWidth(row[1]));
         }
 
         this.width = Math.max(terrain ? 78F : 96F, padding * 2 + marker + labelWidth + (terrain ? 9F : 14F) + valueWidth);
         this.height = padding * 2 + headerHeight + rowHeight * rows.size();
-        if (violet || monolith) fitToScreen();
+        if (violet) fitToScreen();
 
         if (background.getValue()) {
             if (terrain) PanelRenderer.terrainPanel(canvas, renderX, renderY, width, height, 1F);
             else if (violet) VioletTheme.panel(canvas, renderX, renderY, width, height, 1F);
-            else if (monolith) MonolithTheme.panel(canvas, renderX, renderY, width, height, 1F, true);
             else PanelRenderer.panel(canvas, renderX, renderY, width, height);
         }
 
         if (header.getValue()) {
             float headerTop = renderY + padding;
             float headerCenter = headerTop + headerHeight / 2.0F;
-            if (monolith) {
-                SkiaRender.rect(canvas, renderX + padding, headerCenter - 2.2F, 3.5F, 3.5F, MonolithTheme.ACCENT);
-                MonolithTheme.monoBold(6.8F).drawStringCenteredY(canvas, "TELEMETRY", renderX + padding + 6.5F,
-                        headerCenter, MonolithTheme.TEXT, false);
-                SkiaRender.rect(canvas, renderX + padding, headerTop + headerHeight - 1.0F,
-                        this.width - padding * 2F, 0.6F, MonolithTheme.RULE);
-            } else {
-                SkiaFont heading = violet ? VioletTheme.semibold(8F) : Fonts.semibold(terrain ? 7F : 8F);
-                heading.drawStringCenteredY(canvas, terrain ? "状态" : violet ? "Session" : "SESSION", renderX + padding, headerCenter,
-                        terrain ? TerrainTheme.ACCENT : violet ? VioletTheme.TEXT : PanelRenderer.accent(0), shadow);
-                SkiaRender.line(canvas, renderX + padding, headerTop + headerHeight - 1.0F, renderX + this.width - padding,
-                        headerTop + headerHeight - 1.0F, 0.5F, terrain ? TerrainTheme.RULE : 0x24FFFFFF);
-            }
+            SkiaFont heading = violet ? VioletTheme.semibold(8F) : Fonts.semibold(terrain ? 7F : 8F);
+            heading.drawStringCenteredY(canvas, terrain ? "状态" : violet ? "Session" : "SESSION", renderX + padding, headerCenter,
+                    terrain ? TerrainTheme.ACCENT : violet ? VioletTheme.TEXT : PanelRenderer.accent(0), shadow);
+            SkiaRender.line(canvas, renderX + padding, headerTop + headerHeight - 1.0F, renderX + this.width - padding,
+                    headerTop + headerHeight - 1.0F, 0.5F, terrain ? TerrainTheme.RULE : 0x24FFFFFF);
         }
         float y = renderY + padding + headerHeight;
         int index = 0;
         for (String[] row : rows) {
             float centerY = y + rowHeight / 2.0F;
-            if (monolith) {
-                if (index > 0) {
-                    SkiaRender.rect(canvas, renderX + padding, y, width - padding * 2F, 0.5F, MonolithTheme.RULE);
-                }
-                String key = row[0].toUpperCase(java.util.Locale.ROOT);
-                label.drawStringCenteredY(canvas, key, renderX + padding, centerY, MonolithTheme.SUBTLE, false);
-                value.drawStringCenteredY(canvas, row[1], renderX + width - padding - value.getStringWidth(row[1]),
-                        centerY, row[0].equals("XYZ") ? MonolithTheme.ACCENT : MonolithTheme.TEXT, false);
-            } else {
-                if (!terrain && !violet) {
-                    if (index % 2 == 0) SkiaRender.roundRect(canvas, renderX + 3, y, width - 6, rowHeight, 3, 0x0CFFFFFF);
-                    SkiaRender.roundRect(canvas, renderX + padding, centerY - 3.0F, 2.0F, 6.0F, 1.0F,
-                            PanelRenderer.accent(index * 3));
-                }
-                int valueColor = terrain ? (row[0].equals("XYZ") ? TerrainTheme.ACCENT : TerrainTheme.TEXT) : 0xFFF2F2F5;
-                label.drawStringCenteredY(canvas, row[0], renderX + padding + marker, centerY,
-                        terrain ? TerrainTheme.MUTED : violet ? VioletTheme.MUTED : 0xFFA8A8B3, shadow);
-                value.drawStringCenteredY(canvas, row[1], renderX + width - padding - value.getStringWidth(row[1]),
-                        centerY, valueColor, shadow);
+            if (!terrain && !violet) {
+                if (index % 2 == 0) SkiaRender.roundRect(canvas, renderX + 3, y, width - 6, rowHeight, 3, 0x0CFFFFFF);
+                SkiaRender.roundRect(canvas, renderX + padding, centerY - 3.0F, 2.0F, 6.0F, 1.0F,
+                        PanelRenderer.accent(index * 3));
             }
+            int valueColor = terrain ? (row[0].equals("XYZ") ? TerrainTheme.ACCENT : TerrainTheme.TEXT) : 0xFFF2F2F5;
+            label.drawStringCenteredY(canvas, row[0], renderX + padding + marker, centerY,
+                    terrain ? TerrainTheme.MUTED : violet ? VioletTheme.MUTED : 0xFFA8A8B3, shadow);
+            value.drawStringCenteredY(canvas, row[1], renderX + width - padding - value.getStringWidth(row[1]),
+                    centerY, valueColor, shadow);
             y += rowHeight;
             index++;
         }

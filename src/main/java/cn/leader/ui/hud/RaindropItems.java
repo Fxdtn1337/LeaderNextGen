@@ -2,26 +2,20 @@ package cn.leader.ui.hud;
 
 import cn.injection.accessor.GuiAccessor;
 import cn.leader.module.impl.movement.Scaffold;
-import cn.leader.module.impl.visual.HUD;
-import cn.leader.module.value.impl.BoolValue;
 import cn.leader.util.render.Fonts;
 import cn.leader.util.render.SkiaRender;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.ChatScreen;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.BlockItem;
-import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.jetbrains.skija.Canvas;
-
-import java.util.Arrays;
 
 /** Draggable Raindrop cards. Empty slots use preview items only while editing the HUD. */
 public final class RaindropItems extends Drag {
     public enum Kind {
         EQUIPMENT("Equipment", 0.46F, 0.88F),
-        MATERIALS("Materials", 0.50F, 0.356F),
         BLOCKS("Blocks", 0.50F, 0.573F);
 
         final String label;
@@ -37,17 +31,6 @@ public final class RaindropItems extends Drag {
     private static final EquipmentSlot[] SLOTS = {
             EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET, EquipmentSlot.MAINHAND
     };
-    private record Material(String label, Item item, int previewCount) {}
-    private static final Material[] MATERIALS = {
-            new Material("Diamond", Items.DIAMOND, 8), new Material("Gold Ingot", Items.GOLD_INGOT, 16),
-            new Material("Iron Ingot", Items.IRON_INGOT, 32), new Material("Emerald", Items.EMERALD, 4)
-    };
-
-    public static BoolValue[] materialOptions() {
-        return Arrays.stream(MATERIALS).map(material -> new BoolValue(material.label(), true)).toArray(BoolValue[]::new);
-    }
-    private final int[] counts = new int[MATERIALS.length];
-    private final ItemStack[] icons = new ItemStack[MATERIALS.length];
     private final Kind kind;
     private ItemStack[] examples;
 
@@ -76,7 +59,6 @@ public final class RaindropItems extends Drag {
         if (!editing && (mc.gui.screen() != null || mc.player.isSpectator())) return;
         switch (kind) {
             case EQUIPMENT -> drawEquipment(canvas, editing);
-            case MATERIALS -> drawMaterials(canvas, editing);
             case BLOCKS -> drawBlocks(canvas);
         }
     }
@@ -108,41 +90,11 @@ public final class RaindropItems extends Drag {
             ItemStack stack = equipped ? mc.player.getItemBySlot(SLOTS[i]) : examples[i];
             if (stack.isEmpty()) continue;
             float x = getLeft() + 5F + i * 14F;
-            item(graphics, stack, x, renderY + 3.5F, 9.5F, null);
+            item(graphics, stack, x, renderY + 3.5F, 9.5F);
             if (!stack.isDamageableItem()) continue;
             float remaining = Math.clamp(1F - (float) stack.getDamageValue() / Math.max(1, stack.getMaxDamage()), 0F, 1F);
             SkiaRender.rect(canvas, x, renderY + 14F, 9F, 1.2F, 0x9C0C1928);
             SkiaRender.rect(canvas, x, renderY + 14F, 9F * remaining, 1F, 0xFF000000 | stack.getBarColor());
-        }
-    }
-
-    private void drawMaterials(Canvas canvas, boolean editing) {
-        var selected = getModule(HUD.class).resources.getValues();
-        int visible = 0;
-        for (int i = 0; i < counts.length; i++) {
-            counts[i] = 0;
-            if (!selected.get(i).getValue()) continue;
-            for (var stack : mc.player.getInventory().getNonEquipmentItems()) {
-                if (stack.is(MATERIALS[i].item())) counts[i] += stack.getCount();
-            }
-            if (counts[i] > 0) visible++;
-        }
-        if (editing && visible == 0) {
-            for (int i = 0; i < counts.length; i++) {
-                if (!selected.get(i).getValue()) continue;
-                counts[i] = MATERIALS[i].previewCount();
-                visible++;
-            }
-        }
-        if (visible == 0) return;
-        panel(canvas, 10F + visible * 14F, 20F);
-        var graphics = graphics();
-        float x = getLeft() + 5F;
-        for (int i = 0; i < counts.length; i++) {
-            if (counts[i] == 0) continue;
-            if (icons[i] == null) icons[i] = new ItemStack(MATERIALS[i].item());
-            item(graphics, icons[i], x, renderY + 4F, 10.5F, Integer.toString(counts[i]));
-            x += 14F;
         }
     }
 
@@ -169,12 +121,11 @@ public final class RaindropItems extends Drag {
                 mc.getWindow().getGuiScaledWidth(), mc.getWindow().getGuiScaledHeight());
     }
 
-    private void item(GuiGraphicsExtractor graphics, ItemStack stack, float x, float y, float size, String count) {
+    private void item(GuiGraphicsExtractor graphics, ItemStack stack, float x, float y, float size) {
         graphics.pose().pushMatrix();
         try {
             graphics.pose().scale(drawingScale()).translate(x, y).scale(size / 16F);
             graphics.item(stack, 0, 0);
-            if (count != null) graphics.itemDecorations(mc.font, stack, 0, 0, count);
         } finally {
             graphics.pose().popMatrix();
         }

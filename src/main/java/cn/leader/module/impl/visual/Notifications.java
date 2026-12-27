@@ -41,6 +41,7 @@ public final class Notifications extends Drag {
         setDescription("Shows recent module switches");
         percentX = 0.983F;
         percentY = 0.992F;
+        setMonolithPosition(0.993F, 0.97F);
         setHidden(true);
         setEnabled(true);
     }
@@ -67,7 +68,8 @@ public final class Notifications extends Drag {
     public void onHud(RenderSkiaEvent event) {
         if (event.getLayer() == RenderSkiaEvent.Layer.HUD) {
             updatePos();
-            renderAtScale(event.getCanvas(), RaindropTheme.active() ? RaindropTheme.cardScale() : 1F);
+            renderAtScale(event.getCanvas(), RaindropTheme.active() ? RaindropTheme.cardScale()
+                    : MonolithTheme.active() ? MonolithTheme.hudScale() : 1F);
         }
     }
 
@@ -94,8 +96,8 @@ public final class Notifications extends Drag {
         boolean monolith = !terrain && !raindrop && !violet && (MonolithTheme.hudStyle() || style.is(MonolithTheme.NAME));
         boolean cold = !terrain && !violet && !monolith && (ColdMist.hudStyle() || style.is("Cold Mist"));
         boolean editing = mc.gui.screen() instanceof ChatScreen;
-        width = violet ? violetWidth() : monolith ? 122F : terrain ? 107F : WIDTH;
-        float cardHeight = violet ? 24F : monolith ? 22F : terrain ? 17F : HEIGHT;
+        width = violet ? violetWidth() : monolith ? 97F : terrain ? 107F : WIDTH;
+        float cardHeight = violet ? 24F : monolith || terrain ? 17F : HEIGHT;
         float gap = violet || terrain || monolith ? 3F : GAP;
         int count = notices.isEmpty() && editing ? 1 : notices.size();
         height = count == 0 ? 0F : count * (cardHeight + gap) - gap;
@@ -172,29 +174,17 @@ public final class Notifications extends Drag {
     private void drawMonolithCard(Canvas canvas, String name, boolean enabled, float x, float y, float cardHeight,
                                   float alpha, float remaining) {
         MonolithTheme.panel(canvas, x, y, width, cardHeight, alpha, false);
-        int stateColor = enabled ? MonolithTheme.ACCENT : MonolithTheme.SUBTLE;
-        float centerY = y + cardHeight / 2F - 0.5F;
-        if (enabled) SkiaRender.circle(canvas, x + 10.2F, centerY, 2.5F, SkiaRender.alpha(stateColor, alpha));
-        else SkiaRender.circleOutline(canvas, x + 10.2F, centerY, 2.5F, 0.7F, SkiaRender.alpha(stateColor, alpha));
-        var badgeFont = MonolithTheme.semibold(7F);
+        int stateColor = enabled ? MonolithTheme.TEAL : MonolithTheme.MUTED;
+        float cy = y + cardHeight / 2F - 0.6F;
+        var font = MonolithTheme.semibold(6.4F);
         String badge = enabled ? "On" : "Off";
-        float badgeW = badgeFont.getStringWidth(badge) + 7F;
-        float badgeX = x + width - 6F - badgeW;
-        SkiaRender.roundRect(canvas, badgeX, centerY - 5F, badgeW, 10F, MonolithTheme.CONTROL_RADIUS,
-                SkiaRender.alpha(enabled ? MonolithTheme.ACCENT_SOFT : MonolithTheme.SURFACE_ALT, alpha));
-        SkiaRender.roundRectOutline(canvas, badgeX + 0.3F, centerY - 4.7F, badgeW - 0.6F, 9.4F,
-                MonolithTheme.CONTROL_RADIUS, 0.55F, SkiaRender.alpha(enabled ? MonolithTheme.ACCENT : MonolithTheme.BORDER, 0.7F * alpha));
-        badgeFont.drawStringCenteredY(canvas, badge, badgeX + 3.5F, centerY,
-                SkiaRender.alpha(enabled ? MonolithTheme.ACCENT : MonolithTheme.MUTED, alpha), false);
-        var nameFont = MonolithTheme.medium(8.0F);
-        String label = MonolithTheme.fit(nameFont, name, badgeX - x - 22F);
-        nameFont.drawStringCenteredY(canvas, label, x + 17F, centerY,
-                SkiaRender.alpha(MonolithTheme.TEXT, alpha), false);
+        float badgeX = x + width - 5F - font.getStringWidth(badge);
+        String label = MonolithTheme.fit(font, MonolithTheme.displayName(name), badgeX - x - 14F);
+        font.drawStringCenteredY(canvas, label, x + 5F, cy, SkiaRender.alpha(MonolithTheme.TEXT, alpha), false);
+        font.drawStringCenteredY(canvas, badge, badgeX, cy, SkiaRender.alpha(stateColor, alpha), false);
         if (remaining > 0F) {
-            float progressWidth = (width - 16F) * remaining;
-            if (enabled) MonolithTheme.spectrum(canvas, x + 8F, y + cardHeight - 3F, progressWidth, 1F, 0.85F * alpha);
-            else SkiaRender.rect(canvas, x + 8F, y + cardHeight - 3F, progressWidth, 1F,
-                    SkiaRender.alpha(stateColor, 0.58F * alpha));
+            SkiaRender.roundRect(canvas, x + 5F, y + cardHeight - 3F, (width - 10F) * remaining, 0.9F,
+                    0.45F, SkiaRender.alpha(stateColor, alpha * 0.85F));
         }
     }
 

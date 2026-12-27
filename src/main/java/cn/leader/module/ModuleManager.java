@@ -21,6 +21,7 @@ import cn.leader.module.impl.player.AntiBot;
 import cn.leader.module.impl.player.AutoRespawn;
 import cn.leader.module.impl.player.AutoTool;
 import cn.leader.module.impl.player.Blink;
+import cn.leader.module.impl.player.ChestAura;
 import cn.leader.module.impl.player.ChestStealer;
 import cn.leader.module.impl.player.InvManager;
 import cn.leader.module.impl.player.FastPlace;
@@ -52,6 +53,7 @@ public class ModuleManager implements IMinecraft {
                  new NoFog(),
                  new Brightness(),
                  new ModuleList(),
+                 new MaterialBar(),
                  new WaterMark(),
                  new Strafe(),
                  new WorldTweaks(),
@@ -82,6 +84,7 @@ public class ModuleManager implements IMinecraft {
                  new AntiAFK(),
                  new AntiBot(),
                  new Blink(),
+                 new ChestAura(),
                  new ChestStealer(),
                  new InvManager()
         );

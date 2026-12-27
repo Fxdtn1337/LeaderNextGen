@@ -5,6 +5,7 @@ import cn.leader.module.value.impl.BoolValue;
 import cn.leader.module.value.impl.ModeValue;
 import cn.leader.ui.font.base.SkiaFont;
 import cn.leader.ui.hud.Drag;
+import cn.leader.ui.hud.MonolithWatermark;
 import cn.leader.ui.hud.ColdMist;
 import cn.leader.ui.hud.RaindropGlass;
 import cn.leader.util.render.DragonTheme;
@@ -26,15 +27,17 @@ public class WaterMark extends Drag {
             MonolithTheme.NAME, "Classic", "Cold Mist", VioletTheme.NAME);
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm");
 
-    private final BoolValue showVersion = new BoolValue("Show Version", true, () -> !violet());
+    private final BoolValue showVersion = new BoolValue("Show Version", true, () -> !violet() && !monolith());
     private final BoolValue showFps = new BoolValue("Show FPS", true, () -> !violet());
-    private final BoolValue showTime = new BoolValue("Show Time", true, () -> !violet());
+    private final BoolValue showTime = new BoolValue("Show Time", true, () -> !violet() && !monolith());
+    private final BoolValue showPing = new BoolValue("Show Ping", true, this::monolith);
 
     public WaterMark() {
         super("WaterMark");
         setDescription("Client WaterMark");
         this.percentX = 0.013F;
         this.percentY = 0.007F;
+        setMonolithPosition(0.007F, 0.013F);
         setEnabled(true);
     }
 
@@ -42,12 +45,16 @@ public class WaterMark extends Drag {
         return !TerrainTheme.active() && !RaindropTheme.active() && (VioletTheme.hudStyle() || style.is(VioletTheme.NAME));
     }
 
+    private boolean monolith() {
+        return !TerrainTheme.active() && !violet() && !RaindropTheme.active()
+                && (MonolithTheme.hudStyle() || style.is(MonolithTheme.NAME));
+    }
+
     @Override
     public void render(Canvas canvas) {
         boolean terrain = TerrainTheme.active();
         boolean violet = violet();
-        boolean monolith = !terrain && !violet && !RaindropTheme.active()
-                && (MonolithTheme.hudStyle() || style.is(MonolithTheme.NAME));
+        boolean monolith = monolith();
         boolean coldMist = !terrain && !violet && !monolith && (ColdMist.hudStyle() || style.is("Cold Mist"));
         if (violet) {
             drawViolet(canvas);
@@ -151,56 +158,14 @@ public class WaterMark extends Drag {
     }
 
     private void drawMonolith(Canvas canvas) {
-        SkiaFont brand = MonolithTheme.bold(8.5F);
-        SkiaFont badge = MonolithTheme.monoBold(6.5F);
-        SkiaFont mono = MonolithTheme.mono(7.2F);
-
-        String name = "LEADER";
-        String version = showVersion.getValue() ? Client.version : "";
-        String fps = showFps.getValue() ? mc.getFps() + " FPS" : "";
-        String time = showTime.getValue() ? LocalTime.now().format(TIME) : "";
-
-        float padX = 7F;
-        float markSize = 8F;
-        float h = 19F;
-        float sep = 9F;
-
-        float content = markSize + 5F + brand.getStringWidth(name);
-        float badgeWidth = version.isEmpty() ? 0F : badge.getStringWidth(version) + 6F;
-        if (!version.isEmpty()) content += 5F + badgeWidth;
-        if (!fps.isEmpty()) content += sep + mono.getStringWidth(fps);
-        if (!time.isEmpty()) content += sep + mono.getStringWidth(time);
-
-        this.width = content + padX * 2F;
-        this.height = h;
+        var info = mc.getConnection() == null ? null : mc.getConnection().getPlayerInfo(mc.player.getUUID());
+        var strip = new MonolithWatermark(instance.getFontManager(),
+                showFps.getValue() ? mc.getFps() + " fps" : "",
+                showPing.getValue() && info != null ? Math.max(0, info.getLatency()) + " ms" : "");
+        width = strip.width();
+        height = MonolithWatermark.HEIGHT;
         fitToScreen();
-
-        MonolithTheme.panel(canvas, renderX, renderY, width, height, 1F, true);
-        float centerY = renderY + height / 2F + 0.3F;
-        float x = renderX + padX;
-
-        MonolithTheme.mark(canvas, x, centerY - markSize / 2F, markSize, 1F);
-        x += markSize + 5F;
-
-        brand.drawStringCenteredY(canvas, name, x, centerY, MonolithTheme.TEXT, false);
-        x += brand.getStringWidth(name);
-
-        if (!version.isEmpty()) {
-            x += 5F;
-            SkiaRender.roundRect(canvas, x, centerY - 5F, badgeWidth, 10F, MonolithTheme.CONTROL_RADIUS, MonolithTheme.SURFACE_ALT);
-            SkiaRender.roundRectOutline(canvas, x + 0.3F, centerY - 4.7F, badgeWidth - 0.6F, 9.4F,
-                    MonolithTheme.CONTROL_RADIUS, 0.6F, MonolithTheme.BORDER);
-            badge.drawStringCenteredY(canvas, version, x + 3F, centerY, MonolithTheme.ACCENT, false);
-            x += badgeWidth;
-        }
-
-        for (String part : new String[]{fps, time}) {
-            if (part.isEmpty()) continue;
-            SkiaRender.rect(canvas, x + sep / 2F, centerY - 4F, 0.7F, 8F, MonolithTheme.RULE);
-            x += sep;
-            mono.drawStringCenteredY(canvas, part, x, centerY, MonolithTheme.MUTED, false);
-            x += mono.getStringWidth(part);
-        }
+        strip.draw(canvas, renderX, renderY);
     }
 
     private void drawViolet(Canvas canvas) {

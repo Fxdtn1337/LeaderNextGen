@@ -76,7 +76,7 @@ public final class MovementUtil implements IMinecraft {
         return (int) Math.signum(correctedInput(forward, strafe, yawDelta).y);
     }
 
-    private static Vec2 correctedInput(float forward, float strafe, float yawDelta) {
+    public static Vec2 correctedInput(float forward, float strafe, float yawDelta) {
         if (forward == 0.0F && strafe == 0.0F) return Vec2.ZERO;
 
         // Snap the rotated angle as a whole to one of the eight keyboard directions.

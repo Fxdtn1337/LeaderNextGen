@@ -1,5 +1,6 @@
 package cn.leader.module.impl.combat;
 
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
@@ -9,6 +10,13 @@ import java.util.function.DoubleFunction;
 final class ProjectileIntercept {
     private static final int MAX_FLIGHT_TICKS = 40;
     private static final double STEP = 0.5;
+
+    // Project the rear edge of the target box onto the original cast direction.
+    static boolean pastTarget(Vec3 forward, Vec3 hook, AABB box) {
+        double farX = forward.x >= 0D ? box.maxX : box.minX;
+        double farZ = forward.z >= 0D ? box.maxZ : box.minZ;
+        return (hook.x - farX) * forward.x + (hook.z - farZ) * forward.z > 0D;
+    }
 
     record Flight(double speed, double drag, double gravity, double forwardOffset, double pitchSpeed,
                   double sideOffset, boolean gravityAfterMove) {
@@ -74,52 +82,139 @@ final class ProjectileIntercept {
         private Vec3 velocity = Vec3.ZERO;
         private int changedAt;
         private int sampledAt;
-        private int cadence = 1;
-        private Vec3 previousStep = Vec3.ZERO;
-        private Vec3 olderStep = Vec3.ZERO;
+        private final Vec3[] history = new Vec3[64];
+        private int count;
+        private int cursor;
+        private int quiet;
+        private boolean reliable;
 
         Vec3 position() { return position; }
         Vec3 velocity() { return velocity; }
         int age() { return Math.min(2, sampledAt - changedAt); }
 
+        boolean stationary() {
+            return sampledAt - changedAt >= 4;
+        }
+
+        private Vec3 ago(int ticks) {
+            return history[Math.floorMod(cursor - ticks, history.length)];
+        }
+
         void sample(Vec3 latest, Vec3 visibleStep, int tick, boolean newTarget) {
-            int elapsed = tick - changedAt;
-            if (newTarget || tick < sampledAt || tick - sampledAt > 3) {
+            boolean reset = newTarget || tick < sampledAt || tick - sampledAt > 1 || latest.distanceToSqr(position) > 2.25D;
+            if (!reset && tick == sampledAt) return;
+            if (reset) {
+                count = quiet = 0;
                 velocity = visibleStep.lengthSqr() <= 1D ? visibleStep : Vec3.ZERO;
-                cadence = 1;
-                previousStep = olderStep = Vec3.ZERO;
-            } else if (tick == sampledAt) {
-                return;
-            } else if (latest.distanceToSqr(position) < 1.0E-8D) {
-                sampledAt = tick;
-                if (elapsed >= 3 || elapsed > cadence) {
-                    velocity = previousStep = olderStep = Vec3.ZERO;
-                }
-                return;
-            } else {
-                cadence = elapsed <= 3 ? elapsed : 1;
-                Vec3 step = latest.subtract(position).scale(1D / cadence);
-                if (step.lengthSqr() > 2.25D || latest.distanceToSqr(position) > 9D) {
-                    velocity = previousStep = olderStep = Vec3.ZERO;
-                } else {
-                    double speed = step.horizontalDistance();
-                    double oldSpeed = previousStep.horizontalDistance();
-                    double dot = previousStep.x * step.x + previousStep.z * step.z;
-                    boolean steady = oldSpeed > 0.02D && dot > 0.94D * speed * oldSpeed
-                            && speed > oldSpeed * 0.65D && speed < oldSpeed * 1.5D;
-                    // Average quantised steps only while the target maintains its heading and speed.
-                    Vec3 horizontal = step;
-                    if (steady) {
-                        horizontal = olderStep == Vec3.ZERO ? step.add(previousStep).scale(0.5D)
-                                : step.add(previousStep).add(olderStep).scale(1D / 3D);
-                    }
-                    olderStep = steady ? previousStep : Vec3.ZERO;
-                    previousStep = step;
-                    velocity = new Vec3(horizontal.x, step.y, horizontal.z);
-                }
+                reliable = false;
             }
+            int elapsed = Math.max(1, tick - changedAt);
+            Vec3 delta = latest.subtract(position);
+            if (reset || delta.lengthSqr() > 1.0E-8D) changedAt = tick;
+            quiet = reset || delta.horizontalDistanceSqr() > 0.0001D ? 0 : quiet + 1;
+            sampledAt = tick;
             position = latest;
-            sampledAt = changedAt = tick;
+            cursor = (cursor + 1) % history.length;
+            history[cursor] = latest;
+            count = Math.min(history.length, count + 1);
+            if (count < 2) return;
+
+            // Use elapsed client ticks, including unchanged interpolation destinations.
+            // Paired short and long windows distinguish a turn from a batched update.
+            int span = Math.min(4, count - 1);
+            Vec3 mean = latest.subtract(ago(span)).scale(1D / span);
+            Vec3 recent = latest.subtract(ago(Math.min(2, span))).scale(1D / Math.min(2, span));
+            double speed = mean.horizontalDistance();
+
+            double vertical = delta.y / Math.min(3, elapsed);
+            if (tick != changedAt) vertical = velocity.y;
+            if (quiet >= 4) {
+                velocity = new Vec3(0D, vertical, 0D);
+                reliable = true;
+                return;
+            }
+            Vec3 prior = count > 8 ? ago(4).subtract(ago(8)).scale(0.25D) : Vec3.ZERO;
+            boolean turning = prior.x * mean.x + prior.z * mean.z < 0D && prior.horizontalDistance() > 0.10D;
+            double dot = mean.x * recent.x + mean.z * recent.z;
+            double shortSpeed = recent.horizontalDistance();
+            reliable = span == 4 && age() <= 1 && speed > 0.10D && shortSpeed > 0.07D
+                    && dot > speed * shortSpeed * 0.90D && (turning || speed > prior.horizontalDistance() - 0.055D)
+                    && Math.abs(speed - shortSpeed) < 0.135D;
+            // Smooth quantised strides without extrapolating a single burst as sprint speed.
+            double estimated = 0.65D * speed + 0.35D * shortSpeed;
+            if (speed > 0.15D && speed < 0.21D && shortSpeed > speed && speed > prior.horizontalDistance() + 0.03D) {
+                estimated = Math.min(0.22D, estimated + 0.025D);
+            }
+            if (turning && shortSpeed > speed) estimated = Math.max(estimated, Math.min(0.255D, shortSpeed));
+            if (speed < 0.40D) estimated = Math.min(0.285D, estimated);
+            double scale = speed > 0.001D ? estimated / speed : 0D;
+            velocity = new Vec3(mean.x * scale, vertical, mean.z * scale);
+        }
+
+        double recentFloor() {
+            double floor = position.y;
+            for (int i = 1; i < Math.min(count, 13); i++) floor = Math.min(floor, ago(i).y);
+            return floor;
+        }
+
+        boolean predictable(Vec3 origin, double ticks) {
+            if (count < 4) return false;
+            Vec3 line = position.subtract(origin);
+            double distance = line.horizontalDistance();
+            if (distance < 0.1D) return false;
+            double dx = line.z / distance, dz = -line.x / distance;
+            double lateral = velocity.x * dx + velocity.z * dz;
+            if (quiet >= 4) return count == quiet + 1 || quiet >= 10;
+            if (count < 8 || age() > 1) return false;
+            // Slow walking is still predictable if the path has been straight for
+            // the whole observation window. A short pause in a strafe is different.
+            Vec3 longStep = position.subtract(ago(7)).scale(1D / 7D);
+            if (velocity.horizontalDistance() < 0.145D) {
+                return count >= 12 && longStep.horizontalDistance() > 0.025D
+                        && longStep.subtract(velocity).horizontalDistance() < 0.025D
+                        && ago(6).subtract(ago(11)).scale(0.2D).subtract(velocity).horizontalDistance() < 0.035D;
+            }
+            if (Math.abs(lateral) < 0.045D) {
+                if (!reliable) return false;
+                Vec3 old = ago(6);
+                return Math.abs((old.x - position.x) * dx + (old.z - position.z) * dz) < 0.28D;
+            }
+            if (!reliable) return false;
+            Vec3 recent = position.subtract(ago(2)).scale(0.5D);
+            if (recent.horizontalDistance() < velocity.horizontalDistance() * 0.65D) return false;
+
+            // With repeated reversals, a constant-velocity forecast that crosses
+            // the previous turning point is unlikely to survive the flight.
+            double peak = 0D, trough = 0D, last = 0D;
+            int turns = 0;
+            boolean rising = false;
+            double sign = Math.signum(lateral);
+            for (int i = 1; i < count; i++) {
+                Vec3 old = ago(i);
+                double side = sign * ((old.x - position.x) * dx + (old.z - position.z) * dz);
+                peak = Math.max(peak, side);
+                if (!rising) {
+                    last = Math.min(last, side);
+                    if (side - last > 0.48D) {
+                        rising = true;
+                        last = side;
+                        turns++;
+                    }
+                } else {
+                    last = Math.max(last, side);
+                    if (last - side > 0.48D) {
+                        rising = false;
+                        last = side;
+                        turns++;
+                    }
+                }
+                trough = Math.min(trough, side);
+            }
+            if (turns < 2 || peak - trough < 1.5D) {
+                // Do not extrapolate a decelerating target through its first reversal.
+                return recent.horizontalDistance() + 0.025D >= velocity.horizontalDistance();
+            }
+            return peak > Math.abs(lateral) * ticks + 0.52D;
         }
     }
 

@@ -15,14 +15,16 @@ import net.minecraft.resources.Identifier;
 import java.util.Optional;
 
 public final class RaindropGlow {
-    private static final RenderPipeline HAND = pipeline(true);
-    private static final RenderPipeline PLAYER = pipeline(false);
+    private static final RenderPipeline HAND = pipeline("hand_glow", "HAND_DEPTH");
+    private static final RenderPipeline PLAYER = pipeline("player_glow", null);
+    private static final RenderPipeline MONOLITH = pipeline("monolith_glow", "MONOLITH");
     private static boolean handFailed;
     private static boolean playerFailed;
+    private static boolean monolithFailed;
 
-    private static RenderPipeline pipeline(boolean hand) {
+    private static RenderPipeline pipeline(String name, String define) {
         var builder = RenderPipeline.builder()
-                .withLocation(Identifier.fromNamespaceAndPath("leadernextgen", hand ? "pipeline/hand_glow" : "pipeline/player_glow"))
+                .withLocation(Identifier.fromNamespaceAndPath("leadernextgen", "pipeline/" + name))
                 .withVertexShader(Identifier.withDefaultNamespace("core/screenquad"))
                 .withFragmentShader(Identifier.fromNamespaceAndPath("leadernextgen", "core/raindrop_glow"))
                 .withBindGroupLayout(BindGroupLayout.builder().withSampler("MaskSampler").build())
@@ -30,7 +32,7 @@ public final class RaindropGlow {
                 .withDepthStencilState(Optional.empty())
                 .withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT))
                 .withCull(false);
-        if (hand) builder.withShaderDefine("HAND_DEPTH");
+        if (define != null) builder.withShaderDefine(define);
         return builder.build();
     }
 
@@ -45,13 +47,14 @@ public final class RaindropGlow {
         }
     }
 
-    public static void player(RenderTarget main, RenderTarget outline) {
-        if (playerFailed || outline == null) return;
+    public static void player(RenderTarget main, RenderTarget outline, boolean monolith) {
+        if (outline == null || (monolith ? monolithFailed : playerFailed)) return;
         try {
-            draw(main, outline.getColorTextureView(), PLAYER);
+            draw(main, outline.getColorTextureView(), monolith ? MONOLITH : PLAYER);
         } catch (RuntimeException error) {
-            playerFailed = true;
-            Client.logger.warn("Raindrop outline glow is unavailable", error);
+            if (monolith) monolithFailed = true;
+            else playerFailed = true;
+            Client.logger.warn("Entity outline glow is unavailable", error);
         }
     }
 
@@ -59,7 +62,7 @@ public final class RaindropGlow {
         if (mask == null) return;
         var encoder = RenderSystem.getDevice().createCommandEncoder();
         var sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
-        try (var pass = encoder.createRenderPass(() -> "Leader Raindrop glow", target.getColorTextureView(), Optional.empty())) {
+        try (var pass = encoder.createRenderPass(() -> "Leader outline glow", target.getColorTextureView(), Optional.empty())) {
             pass.setPipeline(pipeline);
             pass.bindTexture("MaskSampler", mask, sampler);
             pass.draw(3, 1, 0, 0);

@@ -59,7 +59,8 @@ public abstract class MixinItemInHandRenderer {
         boolean sideDown = animation.blockMode.is("SideDown");
         pose.pushPose();
         try {
-            applyItemArmTransform(pose, arm, animation.equipProgress.getValue() ? equip : 0F);
+            // An attack or re-use can reset the vanilla equip height every swing.
+            applyItemArmTransform(pose, arm, animation.equipProgress.getValue() ? Math.min(equip, 0.14F) : 0F);
             if (!sideDown) applyItemArmAttackTransform(pose, arm, swing);
 
             pose.translate(-0.15F * side, 0.05F, 0.1F);

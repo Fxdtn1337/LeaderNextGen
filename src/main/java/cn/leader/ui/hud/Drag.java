@@ -5,6 +5,7 @@ import cn.leader.module.Module;
 import cn.leader.util.animation.Easing;
 import cn.leader.util.animation.EasingAnimation;
 import cn.leader.util.misc.MouseUtil;
+import cn.leader.util.render.MonolithTheme;
 import org.jetbrains.skija.Canvas;
 import com.mojang.blaze3d.platform.Window;
 
@@ -13,6 +14,8 @@ public abstract class Drag extends Module {
     private final EasingAnimation yAnimation = new EasingAnimation(Easing.EASE_OUT_QUART, 300);
     public float percentX;
     public float percentY;
+    private Position monolithPosition;
+
     private float lastMouseX;
     private float lastMouseY;
     protected float renderX;
@@ -29,13 +32,35 @@ public abstract class Drag extends Module {
         this.height = 100;
     }
 
+    public record Position(float x, float y) {}
+
+    public final void setMonolithPosition(float x, float y) {
+        monolithPosition = new Position(x, y);
+    }
+
+    public final Position monolithPosition() {
+        return monolithPosition;
+    }
+
+    private boolean separateLayout() {
+        return monolithPosition != null && MonolithTheme.active();
+    }
+
+    protected final float positionX() {
+        return separateLayout() ? monolithPosition.x : percentX;
+    }
+
+    protected final float positionY() {
+        return separateLayout() ? monolithPosition.y : percentY;
+    }
+
     public void updatePos() {
         Window window = mc.getWindow();
         float scaledWidth = (float) window.getGuiScaledWidth();
         float scaledHeight = (float) window.getGuiScaledHeight();
 
-        float targetX = this.percentX * scaledWidth;
-        float targetY = this.percentY * scaledHeight;
+        float targetX = positionX() * scaledWidth;
+        float targetY = positionY() * scaledHeight;
 
         if (this.dragging) {
             this.xAnimation.setValue(targetX);
@@ -65,8 +90,9 @@ public abstract class Drag extends Module {
         return false;
     }
 
-    protected void moveHorizontal(float delta, float widthFraction) {
-        percentX += delta;
+    protected float movedX(float delta, float widthFraction) {
+        float anchor = horizontalAnchor();
+        return Math.clamp(positionX() + delta, widthFraction * anchor, 1F - widthFraction * (1F - anchor));
     }
 
     protected float horizontalAnchor() {
@@ -158,12 +184,14 @@ public abstract class Drag extends Module {
 
             float xFraction = Math.min(1F, width / scaledWidth);
             float yFraction = Math.min(1F, height / scaledHeight);
-            moveHorizontal(deltaPercentX, xFraction);
-            this.percentY += deltaPercentY;
-            this.percentX = Math.clamp(this.percentX, xFraction * horizontalAnchor(),
-                    1F - xFraction * (1F - horizontalAnchor()));
-            this.percentY = Math.clamp(this.percentY, yFraction * verticalAnchor(),
+            float nextX = movedX(deltaPercentX, xFraction);
+            float nextY = Math.clamp(positionY() + deltaPercentY, yFraction * verticalAnchor(),
                     1F - yFraction * (1F - verticalAnchor()));
+            if (separateLayout()) setMonolithPosition(nextX, nextY);
+            else {
+                percentX = nextX;
+                percentY = nextY;
+            }
             this.lastMouseX = (float)mouseX;
             this.lastMouseY = (float)mouseY;
             this.updatePos();

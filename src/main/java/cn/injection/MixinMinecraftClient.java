@@ -6,6 +6,7 @@ import cn.leader.event.impl.WorldEvent;
 import cn.leader.util.IMinecraft;
 import cn.leader.util.Util;
 import cn.leader.module.impl.combat.KillAura;
+import cn.leader.module.impl.movement.NoSlow;
 import net.minecraft.client.multiplayer.MultiPlayerGameMode;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.client.Minecraft;
@@ -65,7 +66,8 @@ public abstract class MixinMinecraftClient implements IMinecraft {
     @Inject(method = "startUseItem", at = @At("HEAD"), cancellable = true)
     private void avoidDuplicateAutoBlock(CallbackInfo ci) {
         KillAura aura = instance.getModuleManager().getModule(KillAura.class);
-        if (aura != null && aura.shouldCancelUseInput()) ci.cancel();
+        NoSlow noSlow = instance.getModuleManager().getModule(NoSlow.class);
+        if ((aura != null && aura.shouldCancelUseInput()) || (noSlow != null && noSlow.waitingForSwordUse())) ci.cancel();
     }
 
 }

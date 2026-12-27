@@ -43,9 +43,9 @@ public final class ColorComponent extends ValueComponent {
             SkiaRender.roundRect(canvas, x, y, width, HEADER_HEIGHT, monolith ? MonolithTheme.CONTROL_RADIUS : 3.0F,
                     SkiaRender.alpha(monolith ? MonolithTheme.HOVER : 0xFFFFFFFF, (monolith ? 0.65F : 0.035F) * alpha));
         }
-        SkiaFont font = monolith ? MonolithTheme.regular(7.5F) : Fonts.regular(8.5F);
+        SkiaFont font = monolith ? MonolithTheme.semibold(8F) : Fonts.regular(8.5F);
         font.drawStringCenteredY(canvas, value.getName(), x + 5.0F, y + HEADER_HEIGHT / 2.0F,
-                SkiaRender.alpha(monolith ? MonolithTheme.MUTED : 0xFFC8C8D0, alpha), false);
+                SkiaRender.alpha(monolith ? MonolithTheme.TEXT : 0xFFC8C8D0, alpha), false);
         float swatchR = monolith ? MonolithTheme.CONTROL_RADIUS : 3.0F;
         SkiaRender.roundRect(canvas, x + width - 22.0F, y + 4.0F, 16.0F, 10.0F, swatchR,
                 SkiaRender.alpha(value.getValue().getRGB(), alpha));

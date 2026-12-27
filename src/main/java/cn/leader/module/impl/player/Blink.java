@@ -20,17 +20,18 @@ public final class Blink extends Module {
             return;
         }
 
-        BlinkUtils.startBlink();
+        BlinkUtils.startBlink(this);
     }
 
     @Override
     public void onDisable() {
-        BlinkUtils.stopBlink();
+        BlinkUtils.stopBlink(this);
         setSuffix("");
     }
 
     @EventTarget
     public void onUpdate(UpdateEvent event) {
-        setSuffix(String.valueOf(BlinkUtils.getClientPackets().size()));
+        if (!BlinkUtils.blinking) BlinkUtils.startBlink(this);
+        setSuffix(BlinkUtils.ownedBy(this) ? String.valueOf(BlinkUtils.getClientPackets().size()) : "");
     }
 }

@@ -6,25 +6,33 @@ import cn.leader.module.impl.combat.KillAura;
 import cn.leader.module.value.impl.BoolValue;
 import cn.leader.module.value.impl.NumberValue;
 import cn.leader.util.render.SkiaRender;
+import cn.leader.util.render.MonolithTheme;
+import cn.leader.util.render.MonolithLight;
 import cn.leader.util.render.WorldPalette;
+import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
+import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.EntityHitResult;
+import org.joml.Matrix4fc;
 
 public final class TargetESP extends Module {
     private static final int SEGMENTS = 64;
     private static final float ARC = Mth.TWO_PI * 0.70F;
     private final BoolValue outline = new BoolValue("Silhouette Glow", true);
+    private final BoolValue light = new BoolValue("Target Light", true, MonolithTheme::active);
+    private final NumberValue lightRadius = new NumberValue("Light Radius", 2.0F, 1F, 3.5F, 0.1F,
+            () -> MonolithTheme.active() && light.getValue());
     private final NumberValue speed = new NumberValue("Orbit Speed", 1F, 0.25F, 2F, 0.05F);
     private final NumberValue opacity = new NumberValue("Opacity", 0.78F, 0.15F, 1F, 0.05F);
 
     public TargetESP() {
         super("TargetESP", Category.Visual);
-        setDescription("A thin silver arc around the current target");
+        setDescription("Animated ring and silhouette around the current target");
     }
 
     private LivingEntity currentTarget() {
@@ -38,6 +46,16 @@ public final class TargetESP extends Module {
 
     public boolean shouldOutline(LivingEntity entity) {
         return outline.getValue() && currentTarget() == entity && mc.player.hasLineOfSight(entity);
+    }
+
+    public void drawLight(RenderTarget main, CameraRenderState camera, Matrix4fc projection, float partialTick) {
+        if (!light.getValue() || !MonolithTheme.active() || !camera.initialized || mc.gui.hud.isHidden()) return;
+        var target = currentTarget();
+        if (target == null || !mc.player.hasLineOfSight(target)) return;
+        var center = target.getPosition(partialTick).add(0, target.getBbHeight() * 0.42, 0).subtract(camera.pos);
+        float hit = Math.clamp((target.hurtTime - partialTick) / 10F, 0F, 1F);
+        MonolithLight.draw(main, projection, camera.viewRotationMatrix, center, lightRadius.getValue(),
+                opacity.getValue() * (0.55F + 0.25F * hit));
     }
 
     public void submit(LevelRenderContext context) {
@@ -61,10 +79,30 @@ public final class TargetESP extends Module {
         context.poseStack().pushPose();
         try {
             context.poseStack().translate(position.x, position.y, position.z);
-            context.submitNodeCollector().submitCustomGeometry(context.poseStack(), RenderTypes.debugQuads(),
-                    (pose, out) -> drawOrbit(pose, out, phase, wave, radius, center, tilt, ribbonWidth, strength));
+            boolean monolith = MonolithTheme.active();
+            context.submitNodeCollector().submitCustomGeometry(context.poseStack(), RenderTypes.debugQuads(), (pose, out) -> {
+                if (monolith) drawHalo(pose, out, phase, radius, strength);
+                else drawOrbit(pose, out, phase, wave, radius, center, tilt, ribbonWidth, strength);
+            });
         } finally {
             context.poseStack().popPose();
+        }
+    }
+
+    private static void drawHalo(PoseStack.Pose pose, VertexConsumer out, float phase, float radius, float strength) {
+        float r = radius * (1F + 0.045F * Mth.sin(2F * phase));
+        float y = 0.025F + 0.018F * (1F + Mth.sin(phase));
+        for (int i = 0; i < SEGMENTS; i++) {
+            float a = i * Mth.TWO_PI / SEGMENTS, b = (i + 1) * Mth.TWO_PI / SEGMENTS;
+            float x = r * Mth.cos(a), z = r * Mth.sin(a);
+            float x2 = r * Mth.cos(b), z2 = r * Mth.sin(b);
+            int start = SkiaRender.alpha(0xFF16F0EF, strength * (0.5F + 0.24F * Mth.cos(a - phase)));
+            int end = SkiaRender.alpha(0xFF16F0EF, strength * (0.5F + 0.24F * Mth.cos(b - phase)));
+            strip(pose, out, x, y, z, x2, y, z2, -0.18F, -0.18F, start, end, 0x0000BACA, 0x0000BACA);
+            out.addVertex(pose, x, y, z).setColor(start);
+            out.addVertex(pose, x2, y, z2).setColor(end);
+            out.addVertex(pose, x2 * 0.35F, y, z2 * 0.35F).setColor(0x0000BACA);
+            out.addVertex(pose, x * 0.35F, y, z * 0.35F).setColor(0x0000BACA);
         }
     }
 

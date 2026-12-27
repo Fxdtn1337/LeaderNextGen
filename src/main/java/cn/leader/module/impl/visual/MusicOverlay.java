@@ -10,6 +10,7 @@ import cn.leader.util.render.MonolithTheme;
 import cn.leader.util.render.RaindropTheme;
 import cn.leader.util.render.TerrainTheme;
 import cn.leader.util.render.VioletTheme;
+import net.minecraft.client.gui.screens.ChatScreen;
 import org.jetbrains.skija.Canvas;
 
 public final class MusicOverlay extends Drag {
@@ -22,6 +23,7 @@ public final class MusicOverlay extends Drag {
         setDescription("Display the current track, progress and optional third-person lyrics");
         percentX = 0.5F;
         percentY = 0.016F;
+        setMonolithPosition(0.5F, 0.013F);
         setEnabled(true);
     }
 
@@ -37,8 +39,17 @@ public final class MusicOverlay extends Drag {
         boolean violet = !terrain && !raindrop && (VioletTheme.hudStyle() || style.is(VioletTheme.NAME));
         boolean monolith = !terrain && !raindrop && !violet && (MonolithTheme.hudStyle() || style.is(MonolithTheme.NAME));
         boolean coldMist = !terrain && !violet && !monolith && (ColdMist.hudStyle() || style.is("Cold Mist"));
-        width = Math.min(raindrop ? 150F : terrain || monolith ? 162F : 174F,
+        width = Math.min(raindrop ? 150F : monolith ? 127F : terrain ? 162F : 174F,
                 screenWidth() - 16F);
+        if (monolith && width >= 80F) {
+            height = CloudMusic.title().isBlank() && !(mc.gui.screen() instanceof ChatScreen)
+                    ? 0F : 51F;
+            if (height > 0F) {
+                fitToScreen();
+                MusicOverlayRenderer.drawMonolith(canvas, spatialLyrics.getValue(), getLeft(), renderY, width);
+            }
+            return;
+        }
         if (raindrop && width >= 60F) {
             var lyrics = CloudMusic.lyricFrame();
             height = MusicOverlayRenderer.raindropHeight(lyrics);
@@ -47,7 +58,7 @@ public final class MusicOverlay extends Drag {
             return;
         }
         height = width >= 60F
-                ? MusicOverlayRenderer.draw(canvas, spatialLyrics.getValue(), coldMist, terrain, violet, monolith, getLeft(), renderY, width)
+                ? MusicOverlayRenderer.draw(canvas, spatialLyrics.getValue(), coldMist, terrain, violet, getLeft(), renderY, width)
                 : 0F;
     }
 }

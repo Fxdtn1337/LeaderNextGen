@@ -12,6 +12,8 @@ import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.BowItem;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.resources.ResourceKey;
@@ -31,6 +33,13 @@ import net.minecraft.world.item.WrittenBookItem;
 import net.minecraft.world.level.block.Block;
 
 public class ItemUtils {
+    // Protect selection as well as the draw. AutoWeapon can swap before
+    // vanilla starts using the bow on the first right click.
+    public static boolean bowSelected(LocalPlayer player) {
+        return player != null && (player.getMainHandItem().getItem() instanceof BowItem
+                || player.getUseItem().getItem() instanceof BowItem);
+    }
+
     public static final List<Block> blacklistedBlocks = Arrays.asList(
             Blocks.AIR, Blocks.WATER, Blocks.LAVA, Blocks.ENCHANTING_TABLE,
             Blocks.GLASS_PANE, Blocks.IRON_BARS, Blocks.SNOW,
