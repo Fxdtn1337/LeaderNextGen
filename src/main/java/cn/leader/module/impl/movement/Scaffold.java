@@ -37,7 +37,13 @@ import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.FallingBlock;
+import net.minecraft.world.level.block.SlabBlock;
+import net.minecraft.world.level.block.StairBlock;
+import net.minecraft.world.level.block.TntBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
@@ -106,6 +112,7 @@ public final class Scaffold extends Module {
 
     private int airTicks;
     private int yLevel;
+    private double surfaceY;
     private BlockPos blockPos;
     private Direction direction;
     private float[] rotation;
@@ -138,6 +145,10 @@ public final class Scaffold extends Module {
     private boolean snapModeActive;
     private boolean tellyUpActive;
     private boolean hasGroundLevel;
+    private String activeMode;
+    private BlockPos snapDelayTarget;
+    private int nextPlaceDelay;
+    private int lastPlaceTick = Integer.MIN_VALUE;
 
     private record SnapPlacement(BlockPos support, Direction face, float[] rotation) {}
 
@@ -178,6 +189,7 @@ public final class Scaffold extends Module {
     private void resetState() {
         this.airTicks = 0;
         this.yLevel = 0;
+        this.surfaceY = 0D;
         this.hasGroundLevel = false;
         this.blockPos = null;
         this.direction = null;
@@ -197,14 +209,42 @@ public final class Scaffold extends Module {
         this.snapDelay = 0;
         this.snapRescuePending = mc.player != null && this.mode.is("Snap") && !mc.player.onGround();
         this.snapModeActive = this.mode.is("Snap");
+        this.activeMode = this.mode.getValue();
+        this.snapDelayTarget = null;
+        this.nextPlaceDelay = samplePlaceDelay();
+        this.lastPlaceTick = Integer.MIN_VALUE;
+        if (mc.player != null) {
+            this.yLevel = ScaffoldAim.below(mc.player.getY(), mc.player.onGround());
+            this.surfaceY = mc.player.onGround() ? mc.player.getY() : this.yLevel + 1D;
+            this.hasGroundLevel = mc.player.onGround();
+        }
         this.placeTimer.reset();
+    }
+
+    private void clearPlacement() {
+        this.blockPos = null;
+        this.direction = null;
+        this.emergencyPlacement = false;
+        this.snapDelay = 0;
+        this.snapDelayTarget = null;
     }
 
     @EventTarget
     public void onUpdate(UpdateEvent event) {
         if (mc.player == null || mc.level == null || mc.gameMode == null) {
             endClutch(false);
+            clearPlacement();
+            if (instance.getRotationManager() != null) instance.getRotationManager().clearRequest(this);
             return;
+        }
+
+        if (!this.mode.getValue().equals(this.activeMode)) {
+            endClutch(true);
+            clearPlacement();
+            this.rotation = null;
+            this.snapPitch = Float.NaN;
+            this.snapRescuePending = this.mode.is("Snap") && !mc.player.onGround();
+            this.activeMode = this.mode.getValue();
         }
 
         // Freeze the mode through search, rotation and EarlyPlace, including the
@@ -216,15 +256,18 @@ public final class Scaffold extends Module {
             this.rotation = null;
             this.snapPitch = Float.NaN;
             this.snapDelay = 0;
+            this.snapDelayTarget = null;
         }
         if (mc.player.onGround()) {
             this.snapRescuePending = false;
-            this.yLevel = Mth.floor(mc.player.getY()) - 1;
+            this.yLevel = ScaffoldAim.below(mc.player.getY(), true);
+            this.surfaceY = mc.player.getY();
             this.hasGroundLevel = true;
         } else if (snapActive() && !this.snapModeActive) {
             this.snapRescuePending = true;
         }
         this.snapModeActive = snapActive();
+        setSuffix(this.mode.getValue());
 
         restorePendingSlot();
 
@@ -238,6 +281,7 @@ public final class Scaffold extends Module {
             this.blockPos = null;
             this.direction = null;
             this.snapDelay = 0;
+            this.snapDelayTarget = null;
             return;
         }
 
@@ -309,20 +353,13 @@ public final class Scaffold extends Module {
     }
 
     private boolean hasSupportBelow(int depth) {
-        if (snapActive() && depth == 2) return hasLandingAbove(mc.player.getY() - depth);
-        BlockPos feet = mc.player.blockPosition();
-        for (int i = 1; i <= depth; i++) {
-            BlockPos pos = feet.below(i);
-            if (!mc.level.isInWorldBounds(pos)) break;
-            if (!mc.level.getBlockState(pos).getCollisionShape(mc.level, pos).isEmpty()) return true;
-        }
-        return false;
+        return hasLandingAbove(mc.player.getY() - depth);
     }
 
     private boolean hasLandingAbove(double bottom) {
         AABB feet = mc.player.getBoundingBox();
-        AABB landing = new AABB(feet.minX + SNAP_PATH_INSET, bottom, feet.minZ + SNAP_PATH_INSET,
-                feet.maxX - SNAP_PATH_INSET, feet.minY - SNAP_PATH_INSET, feet.maxZ - SNAP_PATH_INSET);
+        if (bottom >= feet.minY + 1.0E-7D) return false;
+        AABB landing = ScaffoldAim.feet(feet, bottom);
         return !mc.level.noBlockCollision(mc.player, landing);
     }
 
@@ -365,8 +402,7 @@ public final class Scaffold extends Module {
         // Placement already ran this tick. Check actual collision, including slabs and stairs,
         // rather than assuming a selected face means a block was successfully placed.
         AABB feet = player.getBoundingBox();
-        AABB sole = new AABB(feet.minX + SNAP_PATH_INSET, feet.minY - 0.55D, feet.minZ + SNAP_PATH_INSET,
-                feet.maxX - SNAP_PATH_INSET, feet.minY - 0.001D, feet.maxZ - SNAP_PATH_INSET);
+        AABB sole = ScaffoldAim.feet(feet, feet.minY - 0.55D);
         if (!mc.level.noBlockCollision(player, sole.move(dx, 0D, dz))) return;
         double fraction = SnapPath.supportedFraction(t ->
                 !mc.level.noBlockCollision(player, sole.move(dx * t, 0D, dz * t)));
@@ -485,12 +521,18 @@ public final class Scaffold extends Module {
     }
 
     private void handleSnap() {
-        if (this.blockPos != null) {
+        if (this.blockPos != null && this.direction != null && this.rotation != null) {
+            BlockPos target = this.blockPos.relative(this.direction);
+            if (!target.equals(this.snapDelayTarget)) {
+                this.snapDelayTarget = target;
+                this.snapDelay = 0;
+            }
             this.snapPitch = this.rotation[1];
             requestRotation(this.rotation, 180F);
             return;
         }
         this.snapDelay = 0;
+        this.snapDelayTarget = null;
         // Only replace the idle return. Target acquisition and sprint scoring stay unchanged.
         if (this.holdDiagonal.getValue() && this.rotation != null) {
             Vec3 input = predictMovement();
@@ -501,13 +543,14 @@ public final class Scaffold extends Module {
         }
         float[] current = RotationManager.currentRotations;
         if (Float.isNaN(this.snapPitch)) this.snapPitch = current[1];
-        float yaw = nearestDiagonalYaw(mc.player.getYRot(), current[0]);
+        float yaw = ScaffoldAim.nearestDiagonalYaw(mc.player.getYRot(), current[0]);
         requestRotation(new float[]{yaw, this.snapPitch}, this.rotationSpeed.getValue());
     }
 
     @EventTarget
     public void onEarlyPlace(EarlyPlaceEvent event) {
         if (mc.player == null || mc.level == null || mc.gameMode == null || this.blockPos == null) return;
+        if (this.lastPlaceTick == mc.player.tickCount || event.isPlaced()) return;
         if (!instance.getRotationManager().isActiveFor(this)) return;
         if (!this.emergencyPlacement && tellyActive() && this.airTicks <= this.tellyTicks.getValue().intValue()) return;
         if (!this.emergencyPlacement && snapActive() && this.snapDelay < this.snapPlaceDelay.getValue().intValue()) {
@@ -525,6 +568,7 @@ public final class Scaffold extends Module {
                 } else if (hasSupportBelow(2)) endClutch(true);
             }
             this.snapDelay = 0;
+            this.snapDelayTarget = null;
             this.snapRescuePending = false;
             this.blockPos = null;
             this.direction = null;
@@ -542,13 +586,6 @@ public final class Scaffold extends Module {
         return hit.getType() == HitResult.Type.BLOCK ? hit : null;
     }
 
-    private static float nearestDiagonalYaw(float cameraYaw, float silentYaw) {
-        float left = Mth.wrapDegrees(cameraYaw - 45.0F);
-        float right = Mth.wrapDegrees(cameraYaw + 45.0F);
-        return Math.abs(Mth.wrapDegrees(silentYaw - left)) <= Math.abs(Mth.wrapDegrees(silentYaw - right))
-                ? left : right;
-    }
-
     private static float snap45(float yaw) {
         return Mth.wrapDegrees(Math.round(yaw / 45.0F) * 45.0F);
     }
@@ -560,45 +597,57 @@ public final class Scaffold extends Module {
     }
 
     private boolean place(float[] rotations) {
-        if (this.blockPos == null || this.direction == null || !canUseBlockResult()) return false;
+        if (this.blockPos == null || this.direction == null || !canUseBlockResult()
+                || this.lastPlaceTick == mc.player.tickCount || mc.gui.screen() != null
+                || !mc.player.isAlive() || mc.player.isSpectator() || mc.player.isUsingItem()) return false;
         if (!mc.level.getBlockState(this.blockPos.relative(this.direction)).canBeReplaced()) return false;
         if (!this.emergencyPlacement && isPlaceDelayed()) return false;
 
         BlockHitResult hit = raycast(rotations);
-        if (hit != null && hit.getBlockPos().equals(this.blockPos) && hit.getDirection() == this.direction) {
-            if ((snapActive() || this.emergencyPlacement) && !canPlaceSnap(hit, this.blockPos.relative(this.direction),
-                    snapHand(), snapStack())) return false;
-            return performPlace(hit.getLocation());
+        if (hitsFace(hit, this.blockPos, this.direction)) {
+            if (!canPlaceSnap(hit, this.blockPos.relative(this.direction), snapHand(), snapStack(), rotations[0])) return false;
+            return performPlace(hit, rotations);
         }
         if (this.emergencyPlacement || snapActive() || this.rotationMode.is("Strict") || this.raycast.is("Strict")) return false;
         if (this.raycast.is("Normal") && (hit == null || !this.blockPos.equals(hit.getBlockPos()))) return false;
-        return performPlace(getFaceCenter(this.blockPos, this.direction));
+        BlockHitResult fallback = new BlockHitResult(getFaceCenter(this.blockPos, this.direction), this.direction, this.blockPos, false);
+        return canPlaceSnap(fallback, this.blockPos.relative(this.direction), snapHand(), snapStack(), rotations[0])
+                && performPlace(fallback, rotations);
     }
 
-    private boolean performPlace(Vec3 hitPoint) {
-        if (!ActionWindow.tryUse()) return false;
-
+    private boolean performPlace(BlockHitResult hit, float[] rotations) {
+        if (ActionWindow.isUsed()) return false;
         InteractionHand hand = swap();
         if (hand == null) return false;
-
-        BlockHitResult hit = new BlockHitResult(hitPoint, this.direction, this.blockPos, false);
-
-        InteractionResult result = mc.gameMode.useItemOn(mc.player, hand, hit);
-        if (result.consumesAction()) {
-            swing(hand);
-            this.placeTimer.reset();
+        float yaw = mc.player.getYRot();
+        float pitch = mc.player.getXRot();
+        try {
+            if (!ActionWindow.tryUse()) return false;
+            mc.player.setYRot(rotations[0]);
+            mc.player.setXRot(rotations[1]);
+            InteractionResult result = mc.gameMode.useItemOn(mc.player, hand, hit);
+            if (result.consumesAction()) {
+                this.lastPlaceTick = mc.player.tickCount;
+                swing(hand);
+                this.placeTimer.reset();
+                this.nextPlaceDelay = samplePlaceDelay();
+            }
+            return result.consumesAction();
+        } finally {
+            mc.player.setYRot(yaw);
+            mc.player.setXRot(pitch);
+            swapBack();
         }
-
-        swapBack();
-        return result.consumesAction();
     }
 
     private boolean isPlaceDelayed() {
+        return this.placeTimer.getTime() < this.nextPlaceDelay;
+    }
+
+    private int samplePlaceDelay() {
         int min = Math.min(this.placeDelayMin.getValue().intValue(), this.placeDelayMax.getValue().intValue());
         int max = Math.max(this.placeDelayMin.getValue().intValue(), this.placeDelayMax.getValue().intValue());
-        int delay = min == max ? min : min + this.random.nextInt(max - min + 1);
-
-        return delay != 0 && !this.placeTimer.hasTimeElapsed(delay);
+        return min == max ? min : min + this.random.nextInt(max - min + 1);
     }
 
     private void getBlockInfo() {
@@ -684,7 +733,7 @@ public final class Scaffold extends Module {
     }
 
     private SnapPlacement findSnapPlacement(BlockPos base, SnapSearch search) {
-        if (!ItemUtils.isValidBlock(search.stack())) return null;
+        if (!usableBlock(search.stack())) return null;
         if (snapActive()) return findSnapPathPlacement(base, search);
         if (normalActive()) {
             // Emergency placements must actually catch the player.
@@ -765,7 +814,8 @@ public final class Scaffold extends Module {
         BlockHitResult hit = raycast(original);
         if (!hitsFace(hit, support, face)) return original;
         Vec3 point = SnapPath.insetSideHit(search.eye(), support, face, hit.getLocation(), this.snapPitch);
-        float[] refined = PlaceInfo.rotationTo(search.eye(), point);
+        float[] refined = matchingSnapRotation(PlaceInfo.rotationTo(search.eye(), point), support.relative(face), support, face, search);
+        if (refined == null) return original;
         // A lateral shift can cross a movement-correction boundary, even when
         // both candidates still allow sprinting. Keep the same input sector.
         if (correction() == MovementCorrection.Silent) {
@@ -838,12 +888,12 @@ public final class Scaffold extends Module {
         if (!mc.player.getAbilities().instabuild) {
             int blocks = 0;
             ItemStack offhand = mc.player.getOffhandItem();
-            if (ItemUtils.isValidBlock(offhand)) blocks += offhand.getCount();
+            if (usableBlock(offhand)) blocks += offhand.getCount();
             var inventory = mc.player.getInventory();
             for (int i = 0; i < 9 && blocks < budget; i++) {
                 if (this.swapMode.is("None") && i != inventory.getSelectedSlot()) continue;
                 ItemStack stack = inventory.getItem(i);
-                if (ItemUtils.isValidBlock(stack)) blocks += stack.getCount();
+                if (usableBlock(stack)) blocks += stack.getCount();
             }
             budget = Math.min(budget, blocks);
         }
@@ -884,8 +934,9 @@ public final class Scaffold extends Module {
         for (Direction face : Direction.values()) {
             BlockPos support = target.relative(face.getOpposite());
             BlockState state = mc.level.getBlockState(support);
-            if (state.getCollisionShape(mc.level, support).isEmpty()
-                    || state.getMenuProvider(mc.level, support) != null) continue;
+            if (state.canBeReplaced() || state.getCollisionShape(mc.level, support).isEmpty()
+                    || state.hasBlockEntity() || state.getMenuProvider(mc.level, support) != null
+                    || state.is(Blocks.NOTE_BLOCK) || state.is(Blocks.RESPAWN_ANCHOR)) continue;
 
             float[] candidate = findSnapRotation(target, support, face, state, search);
             if (candidate != null && (best == null || betterRotation(candidate, best.rotation(), search))) {
@@ -911,21 +962,19 @@ public final class Scaffold extends Module {
             if (search.eye().subtract(center).dot(face.getUnitVec3()) < 0.0D) continue;
             if (clutchSearch) {
                 // Try the centre before probing edges. Bound raycasts when checking many cells.
-                float[] rotation = PlaceInfo.rotationTo(search.eye(), center);
-                BlockHitResult hit = raycast(rotation);
-                if (hitsFace(hit, support, face) && canPlaceSnap(hit, target, search.hand(), search.stack())) {
-                    return rotation;
-                }
+                float[] rotation = matchingSnapRotation(PlaceInfo.rotationTo(search.eye(), center), target, support, face, search);
+                if (rotation != null) return rotation;
             }
             for (double u : samples) {
                 for (double v : samples) {
                     Vec3 point = facePoint(support, face, bounds, u, v);
                     if (rescue) point = point.subtract(face.getUnitVec3().scale(0.001D));
-                    if (clutchSearch && search.eye().distanceToSqr(point) > this.lengthSqr + 0.01D) continue;
+                    if (search.eye().distanceToSqr(point) > this.lengthSqr + 0.01D) continue;
                     float[] candidate = PlaceInfo.rotationTo(search.eye(), point);
+                    candidate = ScaffoldAim.quantize(search.reference(), candidate, mc.options.sensitivity().get());
                     if (!betterRotation(candidate, best, search)) continue;
-                    BlockHitResult hit = raycast(candidate);
-                    if (hitsFace(hit, support, face) && canPlaceSnap(hit, target, search.hand(), search.stack())) {
+                    candidate = matchingSnapRotation(candidate, target, support, face, search);
+                    if (candidate != null && betterRotation(candidate, best, search)) {
                         if (clutchSearch) return candidate;
                         best = candidate;
                     }
@@ -936,9 +985,42 @@ public final class Scaffold extends Module {
     }
 
     private boolean canPlaceSnap(BlockHitResult hit, BlockPos target, InteractionHand hand, ItemStack stack) {
-        if (hit.isInside() || stack.isEmpty() || !(stack.getItem() instanceof BlockItem item)) return false;
+        if (hit == null) return false;
+        Vec3 delta = hit.getLocation().subtract(mc.player.getEyePosition());
+        float yaw = (float) (Math.toDegrees(Math.atan2(delta.z, delta.x)) - 90D);
+        return canPlaceSnap(hit, target, hand, stack, yaw);
+    }
 
-        var context = new BlockPlaceContext(mc.player, hand, stack, hit);
+    private float[] matchingSnapRotation(float[] targetRotation, BlockPos target, BlockPos support, Direction face,
+                                         SnapSearch search) {
+        return ScaffoldAim.matching(search.reference(), targetRotation, mc.options.sensitivity().get(), candidate -> {
+            BlockHitResult hit = raycast(candidate);
+            return hitsFace(hit, support, face) && canPlaceSnap(hit, target, search.hand(), search.stack(), candidate[0]);
+        });
+    }
+
+    private boolean canPlaceSnap(BlockHitResult hit, BlockPos target, InteractionHand hand, ItemStack stack, float yaw) {
+        if (hit == null || hit.getType() != HitResult.Type.BLOCK || hit.isInside() || !usableBlock(stack)
+                || !(stack.getItem() instanceof BlockItem item)
+                || !mc.level.isInWorldBounds(target) || !mc.level.getWorldBorder().isWithinBounds(target)
+                || mc.player.getEyePosition().distanceToSqr(hit.getLocation())
+                        > mc.player.blockInteractionRange() * mc.player.blockInteractionRange()) return false;
+        boolean lockHeight = this.keepY.getValue() && !this.emergencyPlacement && !this.tellyUpActive;
+        double top = this.hasGroundLevel ? this.surfaceY : target.getY() + 1D;
+        if (!ScaffoldAim.preciseHit(item.getBlock() instanceof SlabBlock, item.getBlock() instanceof StairBlock,
+                target, hit, lockHeight, top)) return false;
+
+        BlockPlaceContext context = new BlockPlaceContext(mc.player, hand, stack, hit) {
+            @Override
+            public Direction getHorizontalDirection() {
+                return Direction.fromYRot(yaw);
+            }
+
+            @Override
+            public float getRotation() {
+                return yaw;
+            }
+        };
         if (!context.canPlace()) return false;
         context = item.updatePlacementContext(context);
         if (context == null || !context.getClickedPos().equals(target)) return false;
@@ -963,25 +1045,20 @@ public final class Scaffold extends Module {
         if (pos.getY() > getYLevel()) return false;
         if (!mc.level.getBlockState(pos).canBeReplaced()) return false;
 
-        Vec3 center = Vec3.atCenterOf(pos);
+        if (!mc.level.isInWorldBounds(pos) || !mc.level.getWorldBorder().isWithinBounds(pos)) return false;
         boolean found = false;
         float[] reference = RotationManager.currentRotations;
         float bestCost = Float.MAX_VALUE;
 
         for (Direction dir : Direction.values()) {
-            Vec3 normal = dir.getUnitVec3();
-            Vec3 hitPoint = center.add(normal.scale(0.5D));
             BlockPos support = pos.relative(dir);
 
             BlockState state = mc.level.getBlockState(support);
             if (state.getCollisionShape(mc.level, support).isEmpty()) continue;
-            if (state.getMenuProvider(mc.level, support) != null) continue;
+            if (state.canBeReplaced() || state.getMenuProvider(mc.level, support) != null || state.hasBlockEntity()
+                    || state.is(Blocks.NOTE_BLOCK) || state.is(Blocks.RESPAWN_ANCHOR)) continue;
 
             Direction face = dir.getOpposite();
-            Vec3 relevant = hitPoint.subtract(eye);
-
-            if (relevant.lengthSqr() > this.lengthSqr) continue;
-            if (relevant.dot(normal) < 0.0D) continue;
             if (face == Direction.UP && moving() && !jumpKeyDown()) continue;
 
             float[] candidate = findRotation(support, face, reference);
@@ -996,7 +1073,6 @@ public final class Scaffold extends Module {
             found = true;
         }
 
-        if (found) this.lengthSqr = eye.distanceToSqr(getFaceCenter(this.blockPos, this.direction));
         return found;
     }
 
@@ -1040,27 +1116,27 @@ public final class Scaffold extends Module {
         if (mc.level == null || mc.player == null) return null;
 
         BlockState state = mc.level.getBlockState(pos);
-        var shape = state.getShape(mc.level, pos);
+        var shape = state.getShape(mc.level, pos, CollisionContext.of(mc.player));
         if (shape.isEmpty()) return null;
-        AABB bounds = shape.bounds();
-        if (bounds.maxX <= bounds.minX || bounds.maxY <= bounds.minY || bounds.maxZ <= bounds.minZ) return null;
 
         Vec3 eye = mc.player.getEyePosition();
-
-        if (this.rotationMode.is("Strict")) {
-            float[] centerRotation = PlaceInfo.rotationTo(eye, getFaceCenter(pos, face));
-            BlockHitResult centerHit = raycast(centerRotation);
-            if (centerHit != null && centerHit.getBlockPos().equals(pos)
-                    && centerHit.getDirection() == face) return centerRotation;
-        }
-
         float[] best = null;
-        for (double u : FACE_SAMPLES) {
-            for (double v : FACE_SAMPLES) {
-                float[] candidate = PlaceInfo.rotationTo(eye, facePoint(pos, face, bounds, u, v));
-                if ((best == null || aimCost(candidate, reference) < aimCost(best, reference))
-                        && hitsFace(raycast(candidate), pos, face)) {
-                    best = candidate;
+        for (AABB bounds : shape.toAabbs()) {
+            Vec3 center = facePoint(pos, face, bounds, 0.5D, 0.5D);
+            if (eye.subtract(center).dot(face.getUnitVec3()) < 0D) continue;
+            for (double u : FACE_SAMPLES) {
+                for (double v : FACE_SAMPLES) {
+                    Vec3 point = facePoint(pos, face, bounds, u, v);
+                    if (eye.distanceToSqr(point) > this.lengthSqr + 0.01D) continue;
+                    float[] candidate = ScaffoldAim.matching(reference, PlaceInfo.rotationTo(eye, point),
+                            mc.options.sensitivity().get(), rotation -> {
+                                BlockHitResult hit = raycast(rotation);
+                                return hitsFace(hit, pos, face)
+                                        && canPlaceSnap(hit, pos.relative(face), snapHand(), snapStack(), rotation[0]);
+                            });
+                    if (candidate != null && (best == null || aimCost(candidate, reference) < aimCost(best, reference))) {
+                        best = candidate;
+                    }
                 }
             }
         }
@@ -1085,7 +1161,7 @@ public final class Scaffold extends Module {
     }
 
     private static boolean hitsFace(BlockHitResult hit, BlockPos pos, Direction face) {
-        return hit != null && hit.getBlockPos().equals(pos) && hit.getDirection() == face;
+        return ScaffoldAim.hitsFace(hit, pos, face);
     }
 
     private static Vec3 getFaceCenter(BlockPos pos, Direction face) {
@@ -1100,9 +1176,9 @@ public final class Scaffold extends Module {
     }
 
     private int getYLevel() {
-        int current = Mth.floor(mc.player.getY()) - 1;
+        int current = ScaffoldAim.below(mc.player.getY(), mc.player.onGround());
 
-        if (this.keepY.getValue() && !this.tellyUpActive) {
+        if (this.keepY.getValue() && this.hasGroundLevel && !this.tellyUpActive) {
             if (Math.abs(this.yLevel - current) <= 1.25D) {
                 return this.yLevel;
             }
@@ -1169,26 +1245,40 @@ public final class Scaffold extends Module {
     }
 
     private int findBlockSlot() {
-        if (ItemUtils.isValidBlock(mc.player.getOffhandItem())) {
+        if (usableBlock(mc.player.getOffhandItem())) {
             return OFFHAND;
         }
 
         return bestBlockSlot();
     }
 
+    static boolean usableBlock(ItemStack stack) {
+        if (stack == null || stack.isEmpty() || !ItemUtils.isValidItem(stack)
+                || !(stack.getItem() instanceof BlockItem item)) return false;
+        Block block = item.getBlock();
+        BlockState state = block.defaultBlockState();
+        return !(block instanceof FallingBlock) && !(block instanceof TntBlock) && !state.hasBlockEntity()
+                && block != Blocks.CRAFTING_TABLE && block != Blocks.RESPAWN_ANCHOR
+                && (block instanceof SlabBlock || block instanceof StairBlock
+                        || state.isCollisionShapeFullBlock(EmptyBlockGetter.INSTANCE, BlockPos.ZERO));
+    }
+
     private int bestBlockSlot() {
         int current = mc.player.getInventory().getSelectedSlot();
+        if (this.swapMode.is("None")) {
+            return usableBlock(mc.player.getInventory().getSelectedItem()) ? current : NO_BLOCK;
+        }
 
         if (this.switchMode.is("Normal")) {
             for (int slot = 0; slot < 9; slot++) {
-                if (ItemUtils.isValidBlock(mc.player.getInventory().getItem(slot))) return slot;
+                if (usableBlock(mc.player.getInventory().getItem(slot))) return slot;
             }
             return NO_BLOCK;
         }
 
         if (this.switchMode.is("Threshold")) {
             ItemStack held = mc.player.getInventory().getItem(current);
-            if (ItemUtils.isValidBlock(held) && held.getCount() > this.switchThreshold.getValue()) {
+            if (usableBlock(held) && held.getCount() > this.switchThreshold.getValue()) {
                 return current;
             }
         }
@@ -1199,7 +1289,7 @@ public final class Scaffold extends Module {
 
         for (int slot = 0; slot < 9; slot++) {
             ItemStack stack = mc.player.getInventory().getItem(slot);
-            if (!ItemUtils.isValidBlock(stack)) continue;
+            if (!usableBlock(stack)) continue;
 
             int count = stack.getCount();
             int distance = Math.abs(slot - current);
@@ -1216,26 +1306,26 @@ public final class Scaffold extends Module {
 
     private boolean canUseBlockResult() {
         if (this.blockSlot == OFFHAND) {
-            return ItemUtils.isValidBlock(mc.player.getOffhandItem());
+            return usableBlock(mc.player.getOffhandItem());
         }
         if (this.blockSlot < 0) {
             return false;
         }
         if (this.swapMode.is("None")) {
-            return ItemUtils.isValidBlock(mc.player.getInventory().getSelectedItem());
+            return usableBlock(mc.player.getInventory().getSelectedItem());
         }
 
-        return true;
+        return usableBlock(mc.player.getInventory().getItem(this.blockSlot));
     }
 
     private InteractionHand swap() {
         if (this.blockSlot == OFFHAND) {
-            return ItemUtils.isValidBlock(mc.player.getOffhandItem()) ? InteractionHand.OFF_HAND : null;
+            return usableBlock(mc.player.getOffhandItem()) ? InteractionHand.OFF_HAND : null;
         }
-        if (this.blockSlot < 0) return null;
+        if (this.blockSlot < 0 || !usableBlock(mc.player.getInventory().getItem(this.blockSlot))) return null;
 
         if (this.swapMode.is("None")) {
-            return ItemUtils.isValidBlock(mc.player.getInventory().getSelectedItem())
+            return usableBlock(mc.player.getInventory().getSelectedItem())
                     ? InteractionHand.MAIN_HAND : null;
         }
 
@@ -1275,7 +1365,7 @@ public final class Scaffold extends Module {
     }
 
     private void restoreSlot() {
-        if (this.previousSlot >= 0 && this.previousSlot < 9) {
+        if (mc.player != null && this.previousSlot >= 0 && this.previousSlot < 9) {
             mc.player.getInventory().setSelectedSlot(this.previousSlot);
             syncSelectedSlot();
         }
@@ -1330,6 +1420,13 @@ public final class Scaffold extends Module {
     public void onPacket(PacketEvent event) {
         if (event.getType() == PacketEvent.Type.Received && event.getPacket() instanceof ClientboundPlayerPositionPacket) {
             endClutch(false);
+            clearPlacement();
+            this.rotation = null;
+            this.snapPitch = Float.NaN;
+            this.snapRescuePending = snapActive();
+            this.hasGroundLevel = false;
+            this.lastPlaceTick = Integer.MIN_VALUE;
+            instance.getRotationManager().clearRequest(this);
         }
         if (!this.toggleOnTeleport.getValue()) return;
 
@@ -1354,6 +1451,7 @@ public final class Scaffold extends Module {
     @EventTarget
     public void onWorldChange(WorldEvent event) {
         resetState();
+        if (instance.getRotationManager() != null) instance.getRotationManager().clearRequest(this);
         setSuffix(this.mode.getValue());
     }
 

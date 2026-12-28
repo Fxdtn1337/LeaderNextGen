@@ -2,9 +2,13 @@ package cn.leader.module.impl.movement;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.util.Mth;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 /** Standalone checks for the path geometry. Run with the Gradle snapPathCheck task. */
@@ -33,6 +37,7 @@ public final class SnapPathCheck {
     }
 
     public static void main(String[] args) {
+        ScaffoldAimCheck.run();
         checkSideHits();
         checkStuckRescue();
         check(!SnapPath.diagonalHeading(0, 0), "no idle hold");
@@ -120,5 +125,83 @@ public final class SnapPathCheck {
         Block visible = SnapRescuePath.find(0, 0, 0, 0, 0, 4, 2,
                 (x, d, z) -> true, (x, d, z) -> x == 1 && z == 0 ? new Block(x, d, z) : null);
         check(new Block(1, 0, 0).equals(visible), "retry the opposite face after an occluded one");
+    }
+}
+
+final class ScaffoldAimCheck {
+    private static int checks;
+
+    static void run() {
+        for (double sensitivity : new double[]{0, 0.1, 0.5, 0.9, 1}) {
+            float[] current = {179.9F, 10F};
+            float[] fixed = ScaffoldAim.quantize(current, new float[]{-179.7F, 78.3F}, sensitivity);
+            double step = ScaffoldAim.mouseStep(sensitivity);
+            aligned(Mth.wrapDegrees(fixed[0] - current[0]) / step, "yaw sensitivity grid");
+            aligned((fixed[1] - current[1]) / step, "pitch sensitivity grid");
+            check(Math.abs(Mth.wrapDegrees(fixed[0] - current[0])) < 1F, "short turn across yaw boundary");
+            check(ScaffoldAim.quantize(current, new float[]{0, 100}, sensitivity)[1] <= 90F, "pitch limit");
+            float[] recovered = ScaffoldAim.matching(current, fixed, sensitivity,
+                    candidate -> candidate[0] > fixed[0] + step * 0.5D);
+            check(recovered != null, "neighboring mouse dot recovered narrow face");
+            check(ScaffoldAim.matching(current, fixed, sensitivity, candidate -> false) == null,
+                    "occluded face rejected");
+        }
+        for (int base : new int[]{-33, 0, 31}) {
+            BlockPos block = new BlockPos(base, 64, base);
+            for (Direction face : Direction.values()) {
+                for (AABB shape : List.of(new AABB(0, 0, 0, 1, 1, 1),
+                        new AABB(0, 0, 0, 1, 0.5D, 1), new AABB(0, 0.5D, 0, 1, 1, 1),
+                        new AABB(0.5D, 0.5D, 0, 1, 1, 1))) {
+                    Vec3 center = Scaffold.facePoint(block, face, shape, 0.5D, 0.5D);
+                    Vec3 eye = center.add(face.getUnitVec3().scale(2D));
+                    Vec3 delta = center.subtract(eye);
+                    float[] target = {
+                            (float) (Math.toDegrees(Math.atan2(delta.z, delta.x)) - 90D),
+                            (float) -Math.toDegrees(Math.atan2(delta.y, delta.horizontalDistance()))
+                    };
+                    for (double sensitivity : new double[]{0, 0.5, 1}) {
+                        float[] matched = ScaffoldAim.matching(new float[]{179F, 15F}, target, sensitivity, candidate -> {
+                            Vec3 end = eye.add(Vec3.directionFromRotation(candidate[1], candidate[0]).scale(4.5D));
+                            return ScaffoldAim.hitsFace(AABB.clip(List.of(shape), eye, end, block), block, face);
+                        });
+                        check(matched != null, "real ray hits partial shape " + face + " at " + base);
+                    }
+                }
+            }
+            BlockHitResult inside = new BlockHitResult(Vec3.atCenterOf(block), Direction.UP, block, true);
+            check(!ScaffoldAim.hitsFace(inside, block, Direction.UP), "inside hit rejected");
+            BlockHitResult miss = BlockHitResult.miss(Vec3.atCenterOf(block), Direction.UP, block);
+            check(!ScaffoldAim.hitsFace(miss, block, Direction.UP), "miss rejected");
+            BlockHitResult invalid = new BlockHitResult(new Vec3(Double.NaN, 64, base), Direction.UP, block, false);
+            check(!ScaffoldAim.hitsFace(invalid, block, Direction.UP), "non-finite hit rejected");
+            BlockHitResult middle = new BlockHitResult(new Vec3(base + 1D, 64.5D, base + 0.5D), Direction.EAST, block, false);
+            check(!ScaffoldAim.preciseHit(true, false, block.relative(Direction.EAST), middle, false, 65D),
+                    "ambiguous slab half rejected");
+        }
+        for (int y : new int[]{-64, 0, 64, 300}) {
+            check(ScaffoldAim.below(y, true) == y - 1, "full block ground height");
+            check(ScaffoldAim.below(y + 0.5D, true) == y, "slab ground height");
+            check(ScaffoldAim.below(y + 0.5D, false) == y - 1, "airborne layer");
+            check(ScaffoldAim.below(y - 1.0E-7D, false) == y - 1, "vertical boundary tolerance");
+        }
+        AABB player = new AABB(0.75D, 65D, 0.2D, 1.35D, 66.8D, 0.8D);
+        AABB sole = ScaffoldAim.feet(player, 64.45D);
+        check(sole.intersects(new AABB(0, 64, 0, 1, 65, 1)), "edge support outside center cell");
+        check(sole.intersects(new AABB(0, 64, 0, 1, 64.5D, 1)), "half slab supports feet");
+        check(!sole.intersects(new AABB(2, 64, 0, 3, 65, 1)), "distant support rejected");
+        check(!ScaffoldAim.feet(player.move(0.25D, 0, 0), 64.45D)
+                .intersects(new AABB(0, 64, 0, 1, 65, 1)), "touching edge is not support");
+        check(ScaffoldAim.nearestDiagonalYaw(0, 0) == -45F, "left diagonal on tie");
+        check(ScaffoldAim.nearestDiagonalYaw(179, -179) == -136F, "wrapped diagonal distance");
+        System.out.println("ScaffoldAim checks passed: " + checks);
+    }
+
+    private static void aligned(double value, String message) {
+        check(Math.abs(value - Math.rint(value)) < 0.003D, message);
+    }
+
+    private static void check(boolean condition, String message) {
+        if (!condition) throw new AssertionError(message);
+        checks++;
     }
 }

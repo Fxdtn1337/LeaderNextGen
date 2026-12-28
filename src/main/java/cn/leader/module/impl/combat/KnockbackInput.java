@@ -56,6 +56,24 @@ final class KnockbackInput {
         return a.x * b.x + a.z * b.z;
     }
 
+    static boolean jumpPreservesHeight(double verticalSpeed, float jumpPower) {
+        return verticalSpeed >= jumpPower;
+    }
+
+    // Motion packets carry absolute velocity. Keep the existing component along
+    // the hit, then attenuate only the additional outward speed and upward lift.
+    static Vec3 retainImpulse(Vec3 before, Vec3 motion, double horizontal, double vertical) {
+        if (!Double.isFinite(before.lengthSqr()) || !Double.isFinite(motion.lengthSqr())) return motion;
+        double speedSquared = motion.horizontalDistanceSqr();
+        double scale = 1D;
+        if (horizontal < 1D && speedSquared > 1E-8D) {
+            double existing = Math.clamp(horizontalDot(before, motion) / speedSquared, 0D, 1D);
+            scale = horizontal + (1D - horizontal) * existing;
+        }
+        double addedLift = Math.max(0D, motion.y - Math.max(0D, before.y));
+        return new Vec3(motion.x * scale, motion.y - addedLift * (1D - vertical), motion.z * scale);
+    }
+
     record Choice(Vec2 movement, boolean jump) {}
 
     private KnockbackInput() {}

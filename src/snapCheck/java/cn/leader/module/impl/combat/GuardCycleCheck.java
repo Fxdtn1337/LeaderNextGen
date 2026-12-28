@@ -6,6 +6,9 @@ import net.minecraft.world.phys.Vec3;
 public final class GuardCycleCheck {
     public static void main(String[] args) {
         checkAirPush();
+        checkHypixelBuffer();
+        checkAirRecovery();
+        checkImpulseRetention();
         checkGroundContact();
         checkCounterInput();
         checkRecoveryGap();
@@ -68,6 +71,125 @@ public final class GuardCycleCheck {
         w.start(90, hit, Vec3.ZERO, true, 16);
         w.clear();
         check(!w.available(90) && w.reverse(91, hit, hit, 0, -100, true) == null, "reset");
+    }
+
+    private static void checkHypixelBuffer() {
+        check(HypixelBuffer.qualifyingHit(new Vec3(.1, .01, 0)), "minimum horizontal impulse");
+        check(!HypixelBuffer.qualifyingHit(new Vec3(.099, .4, 0)), "weak motion");
+        check(!HypixelBuffer.qualifyingHit(new Vec3(.4, 0, 0)), "horizontal correction");
+        check(!HypixelBuffer.qualifyingHit(new Vec3(.4, -.2, 0)), "falling motion");
+        check(!HypixelBuffer.qualifyingHit(new Vec3(Double.NaN, .4, 0)), "invalid horizontal motion");
+        var buffer = new HypixelBuffer();
+        buffer.start(3);
+        check(!buffer.due(true, false, true, true, false), "wait for ground despite sprint");
+        check(buffer.due(true, true, false, true, false) && !buffer.waiting(), "landed early");
+        buffer.start(3);
+        check(!buffer.due(false, true, false, true, false), "wait for sprint on ground");
+        check(buffer.due(false, false, true, true, false), "sprint restored");
+        buffer.start(3);
+        check(buffer.due(true, false, false, false, false), "cannot sprint");
+        buffer.start(2);
+        check(!buffer.due(true, false, false, true, false) && buffer.due(true, false, false, true, false), "hard tick limit");
+        buffer.start(2);
+        check(!buffer.due(false, false, true, true, true), "aura sprint pause");
+        check(buffer.due(false, false, true, true, true), "aura cannot extend the deadline");
+        buffer.start(20);
+        buffer.clear();
+        check(buffer.due(true, false, false, true, false), "correction interrupts buffer");
+    }
+
+    private static void checkAirRecovery() {
+        var window = new AirPushWindow();
+        Vec3 hit = new Vec3(0, .4, -.4);
+        window.startHypixel(10, hit, Vec3.ZERO, true, 6, 0);
+        check(window.available(10) && window.available(11) && !window.available(12), "no late Air Push");
+        window.sent(10);
+        window.sent(11);
+        check(window.pushing(11) && !window.available(11) && !window.pushing(12), "final forward input");
+        check(window.stillPushed(hit) && !window.stillPushed(hit.scale(-1)), "stop after reversal");
+        check(window.reverse(10, Vec3.ZERO, hit, 0, 0, true).y == 1F, "input on replay tick");
+        check(window.reverse(11, new Vec3(1, 0, -.3), hit, 0, 0, true).x < 0, "correct lateral drift");
+        check(window.reverse(12, hit, Vec3.ZERO, 0, 0, true) == null, "zero speed brake");
+        check(!window.active(13), "no restart after braking");
+        window.startHypixel(15, hit, Vec3.ZERO, true, 0, 6);
+        check(window.input(15, Vec3.ZERO, hit, 0, false, true, -100, true).y > 0, "brake on release");
+        check(window.input(16, hit, hit, 0, true, true, -100, true) == null && window.available(16),
+                "landing ends brake only");
+        check(!window.active(17), "brake cannot resume on the next jump");
+        window.startHypixel(20, hit, Vec3.ZERO, false, 4, 6);
+        Vec3 sideways = new Vec3(.3, .2, -.05);
+        check(window.input(20, Vec3.ZERO, sideways, 0, false, true, -100, false).x < 0,
+                "brake uses actual velocity before reverse");
+        Vec3 returning = new Vec3(0, 0, .08);
+        check(window.input(21, hit, returning, 0, false, true, -100, true).y > 0, "reverse takes over in air");
+        check(window.input(22, hit, returning, 0, true, true, -100, true).y > 0, "reverse survives landing");
+        check(window.input(24, hit, returning, 0, true, true, -100, true) == null, "no duration reset");
+        window.startHypixel(30, hit, Vec3.ZERO, false, 8, 6);
+        check(window.input(30, Vec3.ZERO, hit, 0, true, false, 0, true).y > 0, "ground reverse");
+        check(window.input(31, hit, sideways, 0, false, true, 0, true).x < 0, "brake after launch");
+        check(window.input(32, hit, returning, 0, false, true, 0, true) == null, "zero percent stops at reversal");
+        check(!KnockbackInput.jumpPreservesHeight(.4, .42F), "do not raise ordinary knockback");
+        check(!KnockbackInput.jumpPreservesHeight(.45, .52F), "jump boost");
+        check(KnockbackInput.jumpPreservesHeight(.42F, .42F), "equal jump height");
+        check(!KnockbackInput.jumpPreservesHeight(-.08, .42F), "no delayed jump on landing");
+
+        double free = 0, braking = 0, oldReverse = 0, newReverse = 0, combined = 0;
+        for (int yaw = -180; yaw < 180; yaw += 5) {
+            free += airDistance(hit, yaw, AirInput.NONE);
+            braking += airDistance(hit, yaw, AirInput.BRAKE);
+            oldReverse += airDistance(hit, yaw, AirInput.PREVIOUS);
+            newReverse += airDistance(hit, yaw, AirInput.REVERSE);
+            combined += airDistance(hit, yaw, AirInput.BOTH);
+        }
+        check(braking < free && newReverse < oldReverse, "airborne displacement");
+        check(combined <= newReverse && combined <= braking, "combined air recovery");
+        System.out.printf("Six-tick mean distance, 72 angles: free %.4f, brake %.4f, old reverse %.4f, new reverse %.4f, both %.4f%n",
+                free / 72, braking / 72, oldReverse / 72, newReverse / 72, combined / 72);
+    }
+
+    private static void checkImpulseRetention() {
+        Vec3 hit = new Vec3(0, .4, -.4);
+        Vec3 retained = KnockbackInput.retainImpulse(Vec3.ZERO, hit, .85, .8);
+        check(retained.distanceTo(new Vec3(0, .32, -.34)) < 1E-8, "airborne impulse retention");
+        Vec3 rising = new Vec3(0, .2, -.2);
+        Vec3 combo = KnockbackInput.retainImpulse(rising, hit, .85, .8);
+        check(combo.distanceTo(new Vec3(0, .36, -.37)) < 1E-8, "preserve existing lift and speed");
+        check(KnockbackInput.retainImpulse(hit, rising, .5, .5).equals(rising), "weaker second velocity");
+        check(KnockbackInput.retainImpulse(Vec3.ZERO, hit, 1, 1).equals(hit), "full retention");
+        Vec3 falling = new Vec3(0, -.25, 0);
+        check(KnockbackInput.retainImpulse(hit, falling, .5, 0).equals(falling), "preserve descent");
+        check(KnockbackInput.retainImpulse(falling, hit, 0, 0).lengthSqr() == 0, "no artificial downward velocity");
+        var window = new AirPushWindow();
+        window.startHypixel(10, hit, Vec3.ZERO, false, 0, 12);
+        check(window.input(17, hit, hit, 0, false, true, 0, true).y > 0, "strong airborne hit after tick six");
+        check(window.input(18, hit, Vec3.ZERO, 0, false, true, 0, true) == null && !window.active(19),
+                "brake ends once outward speed is gone");
+        window.startHypixel(30, hit, Vec3.ZERO, false, 16, 0);
+        Vec2 coast = window.input(40, new Vec3(0, 0, -.18), new Vec3(0, 0, .1), 0, true, false, -100, true);
+        check(coast.equals(Vec2.ZERO), "coast when ground friction already stops near the origin");
+    }
+
+    private enum AirInput { NONE, BRAKE, PREVIOUS, REVERSE, BOTH }
+
+    private static double airDistance(Vec3 hit, float yaw, AirInput mode) {
+        var window = new AirPushWindow();
+        if (mode == AirInput.PREVIOUS) window.start(0, hit, Vec3.ZERO, false, 6);
+        else window.startHypixel(0, hit, Vec3.ZERO, false,
+                mode == AirInput.REVERSE || mode == AirInput.BOTH ? 6 : 0,
+                mode == AirInput.BRAKE || mode == AirInput.BOTH ? 6 : 0);
+        Vec3 position = Vec3.ZERO;
+        Vec3 motion = hit;
+        for (int tick = 0; tick < 6; tick++) {
+            Vec2 keys = window.input(tick, position, motion, yaw, false, true, -100, mode != AirInput.PREVIOUS);
+            if (keys != null) {
+                float acceleration = keys.y > 0 ? .026F : .02F;
+                motion = motion.add(cn.leader.util.player.MovementUtil.movementInputToVelocity(
+                        new Vec3(keys.x, 0, keys.y), acceleration, yaw));
+            }
+            position = position.add(motion);
+            motion = motion.scale(.91);
+        }
+        return position.horizontalDistance();
     }
 
     private static void checkGroundContact() {

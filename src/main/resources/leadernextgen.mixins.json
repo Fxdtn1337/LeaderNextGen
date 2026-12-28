@@ -9,6 +9,7 @@
   "client": [
     "MixinAbstractContainerScreen",
     "MixinBiome",
+    "MixinBacktrackPackets",
     "MixinCamera",
     "MixinCameraTeleport",
     "MixinChatScreen",

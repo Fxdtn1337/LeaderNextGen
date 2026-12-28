@@ -85,9 +85,19 @@ java {
     withSourcesJar()
 }
 
+// Explicitly invoked client integration tests; kept out of the shipped mod and normal check task.
+fabricApi.configureTests {
+    createSourceSet = true
+    modId = 'leader-backtrack-test'
+    enableGameTests = false
+    enableClientGameTests = true
+    clearRunDirectory = false
+}
+
 // Standalone gameplay checks that do not launch Minecraft.
 sourceSets {
     snapCheck {
+        java.srcDir 'src/backtrackCheck/java'
         compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
         runtimeClasspath += sourceSets.main.runtimeClasspath
     }
@@ -123,7 +133,12 @@ def configCompatibilityCheck = tasks.register('configCompatibilityCheck', JavaEx
     classpath = sourceSets.snapCheck.runtimeClasspath
     mainClass = 'cn.leader.config.impl.ConfigCompatibilityCheck'
 }
-tasks.named('check') { dependsOn snapPathCheck, sprintRecoveryCheck, guardCycleCheck, projectileCheck, issueCheck, configCompatibilityCheck }
+def backtrackCheck = tasks.register('backtrackCheck', JavaExec) {
+    group = 'verification'
+    classpath = sourceSets.snapCheck.runtimeClasspath
+    mainClass = 'cn.leader.module.impl.combat.BacktrackCheck'
+}
+tasks.named('check') { dependsOn snapPathCheck, sprintRecoveryCheck, guardCycleCheck, projectileCheck, issueCheck, configCompatibilityCheck, backtrackCheck }
 
 jar {
     from("LICENSE") {

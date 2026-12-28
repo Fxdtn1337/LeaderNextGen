@@ -19,3 +19,13 @@ hs_err_pid*
 
 # Common working directory
 run
+logs
+/src/snapCheck/
+docs
+/BACKTRACK.md
+/gradle/backtrack-validation.init.gradle
+/src/backtrackCheck
+/src/gametest/
+/src/projectileGameTest/
+/gradle/projectile-validation.init.gradle
+/AUTOPROJECTILES.md

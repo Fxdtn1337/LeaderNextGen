@@ -7,6 +7,7 @@ import cn.leader.module.impl.client.ClientSetting;
 import cn.leader.module.impl.client.NetEaseMusic;
 import cn.leader.module.impl.combat.AutoProjectiles;
 import cn.leader.module.impl.combat.AutoWeapon;
+import cn.leader.module.impl.combat.Backtrack;
 import cn.leader.module.impl.combat.KillAura;
 import cn.leader.module.impl.combat.Velocity;
 import cn.leader.module.impl.misc.Disabler;
@@ -66,6 +67,7 @@ public class ModuleManager implements IMinecraft {
                  new TargetESP(),
                  new WaterFilm(),
                  new KillAura(),
+                 new Backtrack(),
                  new AutoWeapon(),
                  new AutoProjectiles(),
                  new NoSlow(),

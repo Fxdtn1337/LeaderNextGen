@@ -270,6 +270,10 @@ public class KillAura extends Module {
         return isEnabled() && sprintWhileUsing.getValue();
     }
 
+    boolean pausedSprintLastTick() {
+        return isEnabled() && sprintArmed;
+    }
+
     public boolean swordAllowsNativeSprint() {
         return swordUseEffects().canSprint();
     }
