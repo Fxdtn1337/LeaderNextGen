@@ -112,7 +112,9 @@ public class Velocity extends Module implements IncomingPacketGate.Interceptor {
     private final ArrayDeque<Packet<ClientGamePacketListener>> heldPackets = new ArrayDeque<>();
     private final Object holdLock = new Object();
     private final HypixelBuffer buffer = new HypixelBuffer();
+    private final HypixelBuffer followUp = new HypixelBuffer();
     private volatile boolean bufferAllowed;
+    private volatile boolean localBuffer;
     private record HypixelImpulse(Vec3 motion, Vec3 before, boolean explosion) {}
     private HypixelImpulse hypixelImpulse;
     private int hypixelDamageTick = -1;
@@ -210,7 +212,7 @@ public class Velocity extends Module implements IncomingPacketGate.Interceptor {
                 hypixelDamageTick = -1;
                 consumedHurtUntil = player.tickCount + 10;
                 clearResponse();
-            } else if (mode.is("Hypixel") && localPhysics()) {
+            } else if (mode.is("Hypixel")) {
                 hypixelDamageTick = player.tickCount;
             } else if ((!this.replaying || aligning) && mode.is("Grim")) {
                 bindImpact(player);
@@ -390,7 +392,9 @@ public class Velocity extends Module implements IncomingPacketGate.Interceptor {
                 return hold(packet);
             }
 
-            if (!bufferAllowed || pause > 0 || !delay.getValue() || delayTicks.getValue() <= 0
+            // On a network connection, keep the original delivery order. Only
+            // optional follow-up actions wait for sprint or ground contact.
+            if (!localBuffer || !bufferAllowed || pause > 0 || !delay.getValue() || delayTicks.getValue() <= 0
                     || !(packet instanceof ClientboundSetEntityMotionPacket motion)
                     || !HypixelBuffer.qualifyingHit(motion.movement()) || !isKnockback(packet)) return false;
             holding = true;
@@ -441,6 +445,7 @@ public class Velocity extends Module implements IncomingPacketGate.Interceptor {
         beginExtraAttackTick();
         if (!this.mode.is("Hypixel")) {
             hypixelImpulse = null;
+            followUp.clear();
             hypixelDamageTick = consumedHurtUntil = -1;
             this.hypixelJumpUntil = -1;
             this.sprintQueue = 0;
@@ -493,6 +498,10 @@ public class Velocity extends Module implements IncomingPacketGate.Interceptor {
                 return;
             }
             if (hypixelImpulse != null) armHypixelResponse(hypixelImpulse);
+            if (followUp.waiting()) {
+                if (!canCounter(mc.player)) followUp.clear();
+                else if (responseDue(followUp)) queueFollowUp(mc.player);
+            }
             if (this.attackQueue > 0 && !withinExtraAttackRange(killAuraTarget())) clearExtraAttacks();
             applyPushRotation();
         }
@@ -505,23 +514,26 @@ public class Velocity extends Module implements IncomingPacketGate.Interceptor {
         }
     }
 
-    private void releaseHold() {
-        if (!holding) return;
-        List<Packet<ClientGamePacketListener>> release = null;
-        boolean hypixel = mode.is("Hypixel");
+    private boolean responseDue(HypixelBuffer window) {
         KillAura aura = getModule(KillAura.class);
         boolean sprintPaused = aura != null && aura.pausedSprintLastTick();
-        boolean canSprint = hypixel && bufferAllowed && delay.getValue() && delayTicks.getValue() > 0
+        boolean canSprint = bufferAllowed && delay.getValue() && delayTicks.getValue() > 0
                 && !mc.player.hasEffect(MobEffects.BLINDNESS) && !mc.player.hasEffect(MobEffects.SLOWNESS)
                 && !mc.player.isCrouching() && !mc.player.horizontalCollision && !mc.player.isMobilityRestricted()
                 && (mc.player.getFoodData().hasEnoughFood() || mc.player.getAbilities().mayfly);
+        return window.due(releaseOnGround.getValue(), mc.player.onGround(),
+                sprintAtUpdate || wasSprinting, canSprint, sprintPaused);
+    }
+
+    private void releaseHold() {
+        if (!holding) return;
+        List<Packet<ClientGamePacketListener>> release = null;
 
         synchronized (this.holdLock) {
             if (!this.holding) return;
 
-            if (hypixel) {
-                if (!buffer.due(releaseOnGround.getValue(), mc.player.onGround(),
-                        sprintAtUpdate || wasSprinting, canSprint, sprintPaused)) return;
+            if (mode.is("Hypixel")) {
+                if (!responseDue(buffer)) return;
             } else if (!buffer.waiting() && !(releaseOnGround.getValue() && mc.player.onGround())
                     && System.currentTimeMillis() < holdUntil) return;
 
@@ -603,12 +615,14 @@ public class Velocity extends Module implements IncomingPacketGate.Interceptor {
     private boolean validPush() {
         return isEnabled() && pushPlayer != null && pushPlayer == mc.player && supportsPush()
                 && pushGrim == mode.is("Grim") && mc.level != null && mc.gameMode != null
-                && pushWindow.active(pushPlayer.tickCount) && canCounter(pushPlayer);
+                && pushWindow.active(pushPlayer.tickCount) && canUseInput(pushPlayer)
+                && (!pushGrim && !pushPlayer.onGround() && pushWindow.stillPushed(pushPlayer.getDeltaMovement())
+                    || canRespond());
     }
 
     private boolean airPushActive() {
         return airPush.getValue() && validPush() && pushWindow.pushing(pushPlayer.tickCount)
-                && (pushGrim || !holding && pushWindow.stillPushed(pushPlayer.getDeltaMovement()))
+                && (pushGrim || !holding && pushWindow.stillPushed(pushPlayer.getDeltaMovement()) && canRespond())
                 && (!pushGrim || impact.active(pushPlayer.tickCount, COUNTER_TICKS));
     }
 
@@ -790,10 +804,14 @@ public class Velocity extends Module implements IncomingPacketGate.Interceptor {
     }
 
     private boolean canCounter(LocalPlayer player) {
-        return pause == 0 && player.isAlive() && !player.isSpectator() && !player.isPassenger()
+        return canUseInput(player) && canRespond();
+    }
+
+    private boolean canUseInput(LocalPlayer player) {
+        return pause == 0 && player.tickCount >= environmentalUntil && player.isAlive() && !player.isSpectator() && !player.isPassenger()
                 && !player.getAbilities().flying && !player.isFallFlying() && !player.isInWater()
                 && !player.isInLava() && !player.onClimbable() && mc.gui.screen() == null
-                && !mc.options.keyShift.isDown() && !busyUsingItem(player) && !isScaffoldEnabled() && canRespond();
+                && !mc.options.keyShift.isDown() && !busyUsingItem(player) && !isScaffoldEnabled();
     }
 
     private boolean countering() {
@@ -953,7 +971,8 @@ public class Velocity extends Module implements IncomingPacketGate.Interceptor {
             return;
         }
         if ((this.jumpPending || this.sprintQueue > 0) && !canRespond()) {
-            clearResponse();
+            this.jumpPending = false;
+            this.sprintQueue = 0;
             return;
         }
         boolean settled = System.currentTimeMillis() - this.lagTime >= 100L;
@@ -999,19 +1018,30 @@ public class Velocity extends Module implements IncomingPacketGate.Interceptor {
         LocalPlayer player = mc.player;
         clearResponse();
         clearExtraAttacks();
-        if (player == null || !canCounter(player)) return;
+        if (player == null || !canUseInput(player)) return;
         Vec3 movement = impulse.motion();
         if (!Double.isFinite(movement.lengthSqr())) return;
         // A remote server owns the complete impulse. Keep braking and jump
         // decisions in the input handlers, even when an old profile contains retention values.
-        if (localPhysics() && !impulse.explosion() && player.getDeltaMovement().equals(movement)
-                && (movement.y > 0D || movement.horizontalDistanceSqr() >= 0.01D) && consumeHypixelDamage(player)) {
+        boolean confirmed = !impulse.explosion() && player.getDeltaMovement().equals(movement)
+                && movement.lengthSqr() > 0D && consumeHypixelDamage(player);
+        boolean airHit = AirPushWindow.confirmedAirHit(movement, player.onGround(), confirmed);
+        if (!canRespond()) {
+            // On a follow-up hit the attacker's rendered position may still be
+            // outside the cone while the incoming interpolation target is in it.
+            if (airHit && incomingPlayerInRange(player)) armPush(player, movement, false);
+            return;
+        }
+        if (localPhysics() && confirmed) {
             double horizontal = airBrake.getValue() && !player.onGround() ? percent(airRetain) : 1D;
             double vertical = minimizeVertical.getValue() ? percent(verticalRetain) : 1D;
             Vec3 adjusted = KnockbackInput.retainImpulse(impulse.before(), movement, horizontal, vertical);
             if (!adjusted.equals(movement)) player.setDeltaMovement(adjusted);
         }
-        if (movement.horizontalDistance() < 0.1D) return;
+        if (movement.horizontalDistance() < 0.1D) {
+            if (airHit) armPush(player, movement, false);
+            return;
+        }
         armPush(player, movement, !impulse.explosion());
         if (!HypixelBuffer.qualifyingHit(movement)) return;
         knockbackYaw = Mth.wrapDegrees((float) Math.toDegrees(Math.atan2(movement.z, movement.x)) + 90F);
@@ -1019,6 +1049,12 @@ public class Velocity extends Module implements IncomingPacketGate.Interceptor {
         hypixelJumpUntil = player.onGround() ? player.tickCount : -1;
         jumpPending = player.onGround();
         if (impulse.explosion() || System.currentTimeMillis() - lagTime < 100L) return;
+        if (!localPhysics() && delay.getValue() && delayTicks.getValue() > 0) {
+            followUp.start(delayTicks.getValue().intValue());
+        } else queueFollowUp(player);
+    }
+
+    private void queueFollowUp(LocalPlayer player) {
         if (pushForward.getValue()) sprintQueue = pushTicks.getValue().intValue();
         if (extraAttack.getValue()) {
             attackQueue = attackCounts.getValue().intValue();
@@ -1029,6 +1065,21 @@ public class Velocity extends Module implements IncomingPacketGate.Interceptor {
     private boolean localPhysics() {
         return mc.hasSingleplayerServer() && mc.getConnection() != null
                 && mc.getConnection().getConnection().isMemoryConnection();
+    }
+
+    private boolean incomingPlayerInRange(LocalPlayer player) {
+        Vec3 forward = Vec3.directionFromRotation(0F, player.getYRot());
+        for (Player other : mc.level.players()) {
+            if (other == player || other.isRemoved() || player.isAlliedTo(other)) continue;
+            var interpolation = other.getInterpolation();
+            if (interpolation == null || !interpolation.hasActiveInterpolation()) continue;
+            Vec3 offset = interpolation.position().subtract(player.position());
+            if (offset.lengthSqr() > RESPONSE_RANGE * RESPONSE_RANGE) continue;
+            double dot = KnockbackInput.horizontalDot(forward, offset);
+            if (dot > 0 && 2D * dot * dot >= offset.horizontalDistanceSqr()
+                    && EntityUtil.isSelected(other) && player.hasLineOfSight(other)) return true;
+        }
+        return false;
     }
 
     private boolean consumeHypixelDamage(LocalPlayer player) {
@@ -1135,6 +1186,7 @@ public class Velocity extends Module implements IncomingPacketGate.Interceptor {
     }
 
     private void clearResponse() {
+        followUp.clear();
         hypixelImpulse = null;
         clearPush();
         clearImpact();
@@ -1149,6 +1201,7 @@ public class Velocity extends Module implements IncomingPacketGate.Interceptor {
         hypixelDamageTick = consumedHurtUntil = -1;
         clearExtraAttacks();
         bufferAllowed = false;
+        localBuffer = false;
         this.environmentalUntil = -1;
         this.nearbyForMotion = false;
     }
@@ -1205,6 +1258,7 @@ public class Velocity extends Module implements IncomingPacketGate.Interceptor {
 
     // Snapshot on the game thread so the network gate never iterates the live entity list.
     private void updateMotionRange() {
+        localBuffer = mode.is("Hypixel") && localPhysics();
         bufferAllowed = mode.is("Hypixel") && mc.player != null && mc.level != null && mc.player.tickCount > 60
                 && mc.player.isAlive() && !mc.player.isSpectator() && !mc.player.isPassenger()
                 && !mc.player.isInWater() && !mc.player.isInLava() && !mc.player.onClimbable()

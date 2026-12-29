@@ -29,3 +29,7 @@ docs
 /src/projectileGameTest/
 /gradle/projectile-validation.init.gradle
 /AUTOPROJECTILES.md
+/gradle/aura-validation.init.gradle
+/src/auraTest/
+/src/prediction2Test
+/gradle/prediction2-validation.init.gradle

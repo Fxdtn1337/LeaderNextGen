@@ -6,6 +6,7 @@ import net.minecraft.world.phys.Vec3;
 
 /** One local impact. A release may defer a send, but cannot increase the send budget. */
 final class AirPushWindow {
+    private static final double BRAKE_STOP = .016D;
     private Vec3 origin;
     private Vec3 direction;
     private double strength;
@@ -57,7 +58,12 @@ final class AirPushWindow {
     }
 
     boolean stillPushed(Vec3 motion) {
-        return direction != null && KnockbackInput.horizontalDot(motion, direction) > 0.016D;
+        return direction != null && KnockbackInput.horizontalDot(motion, direction) > BRAKE_STOP;
+    }
+
+    static boolean confirmedAirHit(Vec3 motion, boolean grounded, boolean confirmed) {
+        return !grounded && confirmed && Double.isFinite(motion.lengthSqr())
+                && motion.horizontalDistanceSqr() > BRAKE_STOP * BRAKE_STOP;
     }
 
     boolean active(int tick) {
