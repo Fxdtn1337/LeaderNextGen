@@ -20,6 +20,7 @@ import cn.leader.util.network.GuardBlink;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
 import net.minecraft.network.Connection;
 import net.minecraft.network.PacketListener;
 import net.minecraft.network.protocol.Packet;
@@ -248,8 +249,12 @@ public final class AntiVoid extends Module {
                 && level.noCollision(player, player.getBoundingBox().deflate(1.0E-4D));
     }
 
+    private boolean hasChunkAt(double x, double z) {
+        return level.hasChunk(SectionPos.blockToSectionCoord(x), SectionPos.blockToSectionCoord(z));
+    }
+
     private boolean supported(AABB box) {
-        return level.hasChunkAt(BlockPos.containing(box.getBottomCenter()))
+        return hasChunkAt(box.getCenter().x, box.getCenter().z)
                 && !level.noCollision(player, box.move(0.0D, -0.05D, 0.0D).deflate(1.0E-7D));
     }
 
@@ -259,7 +264,7 @@ public final class AntiVoid extends Module {
             for (double z : new double[] {box.minZ + inset, box.maxZ - inset}) {
                 AABB foot = new AABB(x - 0.01D, box.minY - 0.05D, z - 0.01D,
                         x + 0.01D, box.minY - 1.0E-4D, z + 0.01D);
-                if (!level.hasChunkAt(BlockPos.containing(x, box.minY, z)) || level.noCollision(player, foot)) return false;
+                if (!hasChunkAt(x, z) || level.noCollision(player, foot)) return false;
             }
         }
         return true;
@@ -275,7 +280,7 @@ public final class AntiVoid extends Module {
     private boolean returnSupport(AABB box, double fallen) {
         if (supported(box)) return true;
         double remaining = Math.min(2.0D, fallDistance.getValue() - fallen);
-        if (remaining <= 1.0E-4D || !level.hasChunkAt(BlockPos.containing(box.getBottomCenter()))) return false;
+        if (remaining <= 1.0E-4D || !hasChunkAt(box.getCenter().x, box.getCenter().z)) return false;
         AABB below = new AABB(box.minX + 1.0E-7D, box.minY - remaining + 1.0E-4D, box.minZ + 1.0E-7D,
                 box.maxX - 1.0E-7D, box.minY, box.maxZ - 1.0E-7D);
         return !level.noCollision(player, below);
@@ -328,7 +333,7 @@ public final class AntiVoid extends Module {
 
     private boolean dangerousColumn(AABB box, double highest) {
         Vec3 center = box.getBottomCenter();
-        if (!level.hasChunkAt(BlockPos.containing(center))) return true;
+        if (!hasChunkAt(center.x, center.z)) return true;
         double bottom = voidOnly.getValue() ? level.getMinY() : highest - fallDistance.getValue();
         if (center.y < level.getMinY() + 1) return true;
         if (bottom >= center.y - 1.0E-7D) return true;

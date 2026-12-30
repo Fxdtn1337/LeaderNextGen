@@ -163,6 +163,15 @@ public class RotationManager implements IMinecraft {
         if (mode == SmoothMode.ADVANCED) {
             return stepDots(from, to, maxStep);
         }
+        if (mode == SmoothMode.VECTOR) {
+            // Limit the combined turn, preserving the shortest yaw path and the pitch/yaw ratio.
+            double yaw = Mth.wrapDegrees((double) to[0] - from[0]);
+            double pitch = (double) to[1] - from[1];
+            double length = Math.hypot(yaw, pitch);
+            if (length <= maxStep) return to.clone();
+            double scale = maxStep / length;
+            return new float[]{Mth.wrapDegrees((float) (from[0] + yaw * scale)), (float) (from[1] + pitch * scale)};
+        }
 
         if (maxStep >= INSTANT) {
             return new float[]{Mth.wrapDegrees(to[0]), to[1]};

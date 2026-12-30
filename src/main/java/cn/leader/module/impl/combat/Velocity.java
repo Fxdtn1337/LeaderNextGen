@@ -15,6 +15,7 @@ import cn.leader.manager.rotation.SmoothMode;
 import cn.leader.manager.movement.MovementCorrection;
 import cn.leader.module.Category;
 import cn.leader.module.Module;
+import cn.leader.module.impl.movement.speed.DashSession;
 import cn.leader.module.impl.movement.NoSlow;
 import cn.leader.module.impl.movement.Scaffold;
 import cn.leader.module.value.impl.BoolValue;
@@ -196,6 +197,7 @@ public class Velocity extends Module implements IncomingPacketGate.Interceptor {
 
     @EventTarget
     public void onPacket(PacketEvent event) {
+        if (DashSession.controlsMotion()) return;
         LocalPlayer player = mc.player;
         if (player == null || event.getType() != PacketEvent.Type.Received || event.isCancelled()) return;
 
@@ -263,6 +265,7 @@ public class Velocity extends Module implements IncomingPacketGate.Interceptor {
 
     @Override
     public boolean shouldHold(Packet<?> packet) {
+        if (DashSession.controlsMotion()) return false;
         if (mode.is("Grim") || contact.active()) return waitForContact(packet);
         if (mc.player == null || mc.player.isDeadOrDying()) {
             if (holding && mode.is("Hypixel")) return holdBuffer(packet);
@@ -442,6 +445,14 @@ public class Velocity extends Module implements IncomingPacketGate.Interceptor {
     @EventTarget
     @EventPriority(20)
     public void onUpdate(UpdateEvent event) {
+        if (DashSession.controlsMotion()) {
+            if (holding || contact.active()) releaseHeld();
+            pendingVelocity = null;
+            pendingTicks = 0;
+            resetResponse();
+            resetAirPush();
+            return;
+        }
         beginExtraAttackTick();
         if (!this.mode.is("Hypixel")) {
             hypixelImpulse = null;

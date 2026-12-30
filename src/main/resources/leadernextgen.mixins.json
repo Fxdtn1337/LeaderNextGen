@@ -7,6 +7,15 @@
     "accessor.EntityAccessor"
   ],
   "client": [
+    "speed.CameraMixin",
+    "speed.ClientCommonPacketListenerMixin",
+    "speed.ClientPacketListenerMixin",
+    "speed.EntityMixin",
+    "speed.KeyboardInputMixin",
+    "speed.LivingEntityMixin",
+    "speed.LocalPlayerAccessor",
+    "speed.LocalPlayerMixin",
+    "speed.MinecraftMixin",
     "MixinAbstractContainerScreen",
     "MixinBiome",
     "MixinBlockPrediction",

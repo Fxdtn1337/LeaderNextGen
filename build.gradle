@@ -36,10 +36,6 @@ dependencies {
     implementation "net.fabricmc:fabric-loader:${project.loader_version}"
     implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
 
-    // Lombok is wired manually: the freefair plugin does not support Gradle 9.8 / JDK 25 yet.
-    compileOnly "org.projectlombok:lombok:${project.lombok_version}"
-    annotationProcessor "org.projectlombok:lombok:${project.lombok_version}"
-
     // Skija
     implementation "org.jetbrains.skija:skija-shared:${project.skija_version}"
     include "org.jetbrains.skija:skija-shared:${project.skija_version}"
@@ -53,7 +49,7 @@ processResources {
     inputs.property "version", project.version
     inputs.property "minecraft_version", project.minecraft_version
     inputs.property "loader_version", project.loader_version
-    filteringCharset "UTF-8"
+    filteringCharset = "UTF-8"
 
     filesMatching("fabric.mod.json") {
         expand "version": project.version,
@@ -69,15 +65,8 @@ def toolchainJavaVersion = 25
 
 tasks.withType(JavaCompile).configureEach {
     it.options.encoding = "UTF-8"
-    // JDK 23+ no longer runs annotation processors implicitly; Lombok needs this.
-    it.options.compilerArgs << "-proc:full"
     it.options.compilerArgs << "-Xmaxerrs" << "10000"
     it.options.release.set(targetJavaVersion)
-    // Fork javac: Lombok is far more reliable outside Gradle's in-process compiler on JDK 25.
-    it.options.fork = true
-    it.options.forkOptions.executable = javaToolchains.compilerFor {
-        languageVersion = JavaLanguageVersion.of(toolchainJavaVersion)
-    }.get().executablePath.asFile.absolutePath
 }
 
 java {
@@ -85,7 +74,6 @@ java {
     withSourcesJar()
 }
 
-// Explicitly invoked client integration tests; kept out of the shipped mod and normal check task.
 fabricApi.configureTests {
     createSourceSet = true
     modId = 'leader-backtrack-test'

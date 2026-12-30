@@ -23,7 +23,6 @@ import cn.leader.util.network.BlinkUtils;
 import cn.leader.util.player.AimUtil;
 import cn.leader.util.player.EntityUtil;
 import cn.leader.util.player.ItemUtils;
-import cn.leader.util.player.RotationUtil;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.protocol.game.ClientboundDamageEventPacket;
@@ -40,20 +39,11 @@ import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.world.item.Items;
-import net.minecraft.core.BlockPos;
-import net.minecraft.world.level.BlockGetter;
-import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.phys.shapes.Shapes;
-import net.minecraft.world.phys.shapes.VoxelShape;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.component.UseEffects;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
-import net.minecraft.world.phys.BlockHitResult;
-import net.minecraft.world.phys.HitResult;
-import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
@@ -71,7 +61,7 @@ public class KillAura extends Module {
     private final BoolValue throughWalls = new BoolValue("Through Walls", false);
     private final NumberValue wallsRange = new NumberValue("Walls Range", 3.0F, 0.10F, 6.0F, 0.01F,
             this.throughWalls::getValue);
-    private final BoolValue exposedHitbox = new BoolValue("Exposed Hitbox", false);
+    private final BoolValue exposedHitbox = new BoolValue("Exposed Hitbox", true);
     private final BoolValue weaponsOnly = new BoolValue("Weapons Only", false);
     private final BoolValue teams = new BoolValue("Teams", true);
     private final AuraTeams allies = new AuraTeams();
@@ -81,6 +71,8 @@ public class KillAura extends Module {
     private final ModeValue rotation = new ModeValue("Rotation", "Snap", "Snap", "Smooth");
     private final NumberValue rotationSpeed = new NumberValue("Rotation Speed", 180, 20, 180, 10,
             () -> this.rotation.is("Smooth"));
+    private final BoolValue noise = new BoolValue("Noise", false);
+    private final NumberValue noiseStrength = new NumberValue("Noise Strength", 10, 1, 20, 1, noise::getValue);
     private final ModeValue moveFix = new ModeValue("Move Fix", "Silent", "Silent", "Strict", "None");
 
     private final NumberValue cpsMin = new NumberValue("CPS Min", 10, 1, 20, 1);
@@ -107,6 +99,7 @@ public class KillAura extends Module {
     private LivingEntity target;
     private LivingEntity lastTarget;
     private float[] aimRotation;
+    private Vec3 aimNoise = Vec3.ZERO;
     private long nextAttackAt;
     private boolean sprintPaused;
     private boolean sprintArmed;
@@ -142,6 +135,7 @@ public class KillAura extends Module {
         this.target = null;
         this.lastTarget = null;
         this.aimRotation = null;
+        this.aimNoise = Vec3.ZERO;
         this.nextAttackAt = 0;
         resetSprint();
         this.firstHit = true;
@@ -153,6 +147,7 @@ public class KillAura extends Module {
         resetSprint();
         target = lastTarget = null;
         aimRotation = null;
+        aimNoise = Vec3.ZERO;
         clearRequest();
         resetBlockState();
     }
@@ -185,21 +180,25 @@ public class KillAura extends Module {
         }
         this.sprintArmed = this.sprintPaused;
         this.sprintPaused = false;
-        this.target = selectTarget(attackRange());
+        updateNoise();
+        AimSelection selection = selectTarget();
+        this.target = selection != null && selection.inRange() ? selection.entity() : null;
         if (this.target != this.lastTarget) {
             this.lastTarget = this.target;
             this.openedForTarget = false;
             this.firstHit = true;
         }
-        LivingEntity aimTarget = this.target != null ? this.target : selectTarget(rotationRange());
-        if (aimTarget == null) {
+
+        if (selection == null) {
             this.aimRotation = null;
+            this.aimNoise = Vec3.ZERO;
             clearRequest();
         } else {
-            this.aimRotation = RotationUtil.getRotations(aimPoint(aimTarget));
+            this.aimRotation = selection.rotation();
             boolean ready = attackReady(autoBlockMode(), pendingExtraAttack());
             instance.getRotationManager().request(this, this.aimRotation, requestSpeed(), correction(),
-                    SmoothMode.LINEAR, ready ? Priority.COMBAT : Priority.MEDIUM);
+                    rotation.is("Smooth") ? SmoothMode.VECTOR : SmoothMode.LINEAR,
+                    ready ? Priority.COMBAT : Priority.MEDIUM);
         }
         this.combatPrepared = true;
     }
@@ -327,8 +326,7 @@ public class KillAura extends Module {
         guard.update(() -> {
             if (firstBlock) return false;
             return !saveHit && target != null && ownsRotation() && attackReady(true, extra)
-                    && blockUseHitResult(RotationManager.currentRotations[0], RotationManager.currentRotations[1])
-                    instanceof EntityHitResult hit && hit.getEntity() == target && hit(extra);
+                    && aimedAtTarget() && hit(extra);
         }, gap, blink, sync || (recovery && gap == 0), recovery);
         if (guard.holding()) openedForTarget = true;
     }
@@ -336,27 +334,6 @@ public class KillAura extends Module {
     private void stopPrediction() {
         guard.stop();
         openedForTarget = false;
-    }
-
-    private HitResult blockUseHitResult(float yaw, float pitch) {
-        Vec3 eye = mc.player.getEyePosition();
-        Vec3 direction = Vec3.directionFromRotation(pitch, yaw);
-        BlockHitResult block = clip(eye, eye.add(direction.scale(mc.player.blockInteractionRange())),
-                ClipContext.Block.OUTLINE, target.getBoundingBox());
-        double nearest = block.getType() == HitResult.Type.BLOCK ? eye.distanceToSqr(block.getLocation()) : Double.POSITIVE_INFINITY;
-        HitResult result = block;
-        double reach = attackRange();
-        Vec3 end = eye.add(direction.scale(reach));
-        AABB area = mc.player.getBoundingBox().expandTowards(direction.scale(reach)).inflate(1.0D);
-        for (LivingEntity entity : mc.level.getEntitiesOfClass(LivingEntity.class, area,
-                entity -> entity != mc.player && entity.isAlive() && !entity.isSpectator())) {
-            Vec3 point = entity.getBoundingBox().contains(eye) ? eye : entity.getBoundingBox().clip(eye, end).orElse(null);
-            if (point != null && eye.distanceToSqr(point) < nearest) {
-                nearest = eye.distanceToSqr(point);
-                result = new EntityHitResult(entity, point);
-            }
-        }
-        return result;
     }
 
     private void resetBlockState() {
@@ -459,7 +436,7 @@ public class KillAura extends Module {
 
     private boolean attackReady(boolean autoBlocking, Velocity extra) {
         if (mc.player == null || !weaponReady()
-                || this.target == null || !this.target.isAlive() || !inRange(this.target)) return false;
+                || this.target == null || !this.target.isAlive() || friendly(this.target)) return false;
         if (!guard.canAttack()) return false;
         if (mc.player.isUsingItem() && !guard.retainsInput()) return false;
         // When Grim already stopped sprint on the previous tick, let vanilla process one
@@ -489,7 +466,7 @@ public class KillAura extends Module {
     private void tryAttack() {
         if (!ownsRotation()) return;
         Velocity extra = pendingExtraAttack();
-        if (this.blockWindowUsed || !attackReady(false, extra)) return;
+        if (this.blockWindowUsed || !attackReady(false, extra) || !aimedAtTarget()) return;
         if (postponeForSprint(extra)) return;
         if (!ActionWindow.tryUse()) return;
         hit(extra);
@@ -574,6 +551,7 @@ public class KillAura extends Module {
         this.target = null;
         this.lastTarget = null;
         this.aimRotation = null;
+        this.aimNoise = Vec3.ZERO;
         this.nextAttackAt = 0;
         clearRequest();
     }
@@ -599,6 +577,7 @@ public class KillAura extends Module {
         resetPrediction();
         target = null;
         aimRotation = null;
+        aimNoise = Vec3.ZERO;
         resetSprint();
         clearRequest();
     }
@@ -649,20 +628,48 @@ public class KillAura extends Module {
         return (long) (1000.0F / Math.max(1.0F, cps));
     }
 
-    private LivingEntity selectTarget(double reach) {
-        AABB area = mc.player.getBoundingBox().inflate(reach + 1.0D);
+    private record AimSelection(LivingEntity entity, float[] rotation, boolean inRange) {}
 
+    private void updateNoise() {
+        if (!noise.getValue()) {
+            aimNoise = Vec3.ZERO;
+            return;
+        }
+        ThreadLocalRandom random = ThreadLocalRandom.current();
+        double amount = noiseStrength.getValue() / 100D;
+        Vec3 sample = new Vec3(random.nextDouble(-amount, amount), random.nextDouble(-amount, amount),
+                random.nextDouble(-amount, amount));
+        aimNoise = aimNoise.lerp(sample, .35D);
+    }
+
+    private AimSelection selectTarget() {
+        Vec3 eye = mc.player.getEyePosition();
+        double attack = attackRange(), rotation = rotationRange();
+        AABB area = mc.player.getBoundingBox().inflate(rotation + 1D);
         List<LivingEntity> candidates = new ArrayList<>(mc.level.getEntitiesOfClass(LivingEntity.class, area,
-                entity -> entity != mc.player
-                        && EntityUtil.isSelected(entity)
-                        && (!this.playersOnly.getValue() || entity instanceof Player)
-                        && AimUtil.distanceToReachBox(mc.player.getEyePosition(), entity.getBoundingBox()) <= reach));
-
-        candidates.removeIf(entity -> friendly(entity) || !withinReach(entity, reach));
-        if (candidates.isEmpty()) return null;
-
+                entity -> entity != mc.player && (!playersOnly.getValue() || entity instanceof Player)
+                        && entity.getBoundingBox().distanceToSqr(eye) <= rotation * rotation
+                        && EntityUtil.isSelected(entity) && !friendly(entity)));
         candidates.sort(comparator());
-        return candidates.get(0);
+        // A higher-ranked pre-aim candidate must never displace an attackable entity.
+        for (double reach : attack == rotation ? new double[]{attack} : new double[]{attack, rotation}) {
+            for (LivingEntity entity : candidates) {
+                if (entity.getBoundingBox().distanceToSqr(eye) > reach * reach) continue;
+                float[] angles = new AuraAim(mc.player, entity, reach, wallReach())
+                        .find(exposedHitbox.getValue(), aimNoise, RotationManager.currentRotations);
+                if (angles != null) return new AimSelection(entity, angles, reach == attack);
+            }
+        }
+        return null;
+    }
+
+    private double wallReach() {
+        return throughWalls.getValue() ? wallsRange.getValue() : 0D;
+    }
+
+    private boolean aimedAtTarget() {
+        // RotationManager may have advanced only part of a Smooth turn this tick.
+        return new AuraAim(mc.player, target, attackRange(), wallReach()).hits(RotationManager.currentRotations);
     }
 
     private Comparator<LivingEntity> comparator() {
@@ -672,10 +679,6 @@ public class KillAura extends Module {
             default -> Comparator.comparingDouble(entity ->
                     AimUtil.distanceToReachBox(mc.player.getEyePosition(), entity.getBoundingBox()));
         };
-    }
-
-    private boolean inRange(LivingEntity entity) {
-        return !friendly(entity) && withinReach(entity, attackRange());
     }
 
     private boolean friendly(LivingEntity entity) {
@@ -689,71 +692,12 @@ public class KillAura extends Module {
                 || held.is(ItemTags.SPEARS) || held.is(Items.MACE) || held.is(Items.TRIDENT);
     }
 
-    private boolean withinReach(LivingEntity entity, double reach) {
-        double distance = AimUtil.distanceToReachBox(mc.player.getEyePosition(), entity.getBoundingBox());
-        return distance <= reach && AimUtil.withinReach(distance, reach, visiblePoint(entity, reach) != null,
-                this.throughWalls.getValue(), this.wallsRange.getValue().doubleValue());
-    }
-
     private double attackRange() {
         return this.range.getValue().doubleValue();
     }
 
     private double rotationRange() {
         return Math.max(attackRange(), this.rotationRange.getValue().doubleValue());
-    }
-
-    private Vec3 aimPoint(LivingEntity entity) {
-        if (exposedHitbox.getValue()) {
-            Vec3 point = visiblePoint(entity, entity == target ? attackRange() : rotationRange());
-            if (point != null) return point;
-        }
-        return AimUtil.aimPoint(entity);
-    }
-
-    private Vec3 visiblePoint(LivingEntity entity, double reach) {
-        Vec3 eye = mc.player.getEyePosition();
-        AABB box = entity.getBoundingBox();
-        Vec3 nearest = AimUtil.aimPoint(entity);
-        if (clip(eye, nearest, ClipContext.Block.COLLIDER, box).getType() == HitResult.Type.MISS) return nearest;
-        if (!exposedHitbox.getValue()) return null;
-        return exposedPoint(eye, box, reach, point ->
-                clip(eye, point, ClipContext.Block.COLLIDER, box).getType() == HitResult.Type.MISS);
-    }
-
-    static Vec3 exposedPoint(Vec3 eye, AABB box, double reach, java.util.function.Predicate<Vec3> visible) {
-        AABB inner = box.deflate(0.001D);
-        Vec3 center = inner.getCenter();
-        Vec3 best = null;
-        double limit = reach * reach;
-        double[] heights = {Math.clamp(eye.y, inner.minY, inner.maxY), center.y, inner.minY, inner.maxY};
-        double[] depths = {center.z, inner.minZ, inner.maxZ};
-        for (double x : new double[]{center.x, inner.minX, inner.maxX}) {
-            for (double z : depths) {
-                for (double y : heights) {
-                    Vec3 point = new Vec3(x, y, z);
-                    double distance = eye.distanceToSqr(point);
-                    if (distance <= limit && visible.test(point)) {
-                        limit = distance;
-                        best = point;
-                    }
-                }
-            }
-        }
-        return best;
-    }
-
-    private BlockHitResult clip(Vec3 eye, Vec3 end, ClipContext.Block mode, AABB targetBox) {
-        if (!exposedHitbox.getValue()) return mc.level.clip(new ClipContext(eye, end, mode, ClipContext.Fluid.NONE, mc.player));
-        return mc.level.clip(new ClipContext(eye, end, mode, ClipContext.Fluid.NONE, mc.player) {
-            @Override
-            public VoxelShape getBlockShape(BlockState state, BlockGetter level, BlockPos pos) {
-                // The opt-in path is only for a collision box that physically
-                // crosses the block. A wall behind the entity remains opaque.
-                if (targetBox.intersects(new AABB(pos))) return Shapes.empty();
-                return super.getBlockShape(state, level, pos);
-            }
-        });
     }
 
     private float requestSpeed() {

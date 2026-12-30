@@ -1,6 +1,7 @@
 package cn.injection;
 
 import cn.leader.Client;
+import cn.leader.module.impl.movement.speed.DashSession;
 import cn.leader.event.impl.*;
 import cn.leader.manager.RotationManager;
 import cn.leader.module.impl.combat.KillAura;
@@ -113,6 +114,11 @@ public abstract class MixinClientPlayerEntity extends AbstractClientPlayer imple
 
     @Inject(method = "move", at = @At("HEAD"), cancellable = true)
     private void move(final MoverType movementType, final Vec3 movement, final CallbackInfo ci) {
+        DashSession dash = DashSession.current();
+        if (dash != null && dash.isHeld()) {
+            ci.cancel();
+            return;
+        }
         MoveEvent event = new MoveEvent(movement.x, movement.y, movement.z);
         instance.getEventManager().call(event);
 
@@ -171,6 +177,25 @@ public abstract class MixinClientPlayerEntity extends AbstractClientPlayer imple
     @Inject(method = "sendPosition", at = @At("HEAD"), cancellable = true)
     private void sendMovementPackets(final CallbackInfo ci) {
         this.sendIsSprintingIfNeeded();
+
+        // This mixin replaces vanilla sendPosition, so the dash decision must run here.
+        DashSession dash = DashSession.current();
+        if (dash != null) {
+            boolean forcePosition = dash.sendsAnyway();
+            if (dash.isHeld()) {
+                this.positionReminder = 0;
+                this.xLast = getX();
+                this.yLast = getY();
+                this.zLast = getZ();
+            } else if (forcePosition) {
+                this.positionReminder = 20;
+            }
+            if (dash.looksAway()) {
+                dash.sendLook((LocalPlayer) (Object) this);
+                ci.cancel();
+                return;
+            }
+        }
 
         if (this.isControlledCamera()) {
             MotionEvent event = new MotionEvent(this.getX(), this.getY(), this.getZ(), this.getYRot(), this.getXRot(), this.onGround(), this.horizontalCollision);
