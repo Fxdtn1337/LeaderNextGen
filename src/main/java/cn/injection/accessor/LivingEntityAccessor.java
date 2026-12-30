@@ -13,4 +13,12 @@ public interface LivingEntityAccessor {
 
     @Accessor("noJumpDelay")
     void setJumpCooldown(int val);
+    @Accessor("attackStrengthTicker")
+    int leader$attackTicks();
+
+    @Accessor("attackStrengthTicker")
+    void leader$attackTicks(int ticks);
+
+    @Accessor("speed")
+    float leader$movementSpeed();
 }

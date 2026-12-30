@@ -39,6 +39,7 @@ public final class SnapPathCheck {
     public static void main(String[] args) {
         ScaffoldAimCheck.run();
         checkSideHits();
+        checkJumpConnections();
         checkStuckRescue();
         check(!SnapPath.diagonalHeading(0, 0), "no idle hold");
         for (int sx : new int[]{-1, 1}) {
@@ -76,6 +77,38 @@ public final class SnapPathCheck {
             check(stop <= safe && safe - stop < 1D / 256, "safe edge " + i);
         }
         System.out.println("SnapPath checks passed");
+    }
+
+    private static void checkJumpConnections() {
+        for (int origin : new int[]{-50, 0, 50}) {
+            for (int sx : new int[]{-1, 1}) {
+                for (int sz : new int[]{-1, 1}) {
+                    BlockPos base = new BlockPos(origin, 70, origin);
+                    Vec3 feet = Vec3.atCenterOf(base).add(-sx * .4D, .8D, -sz * .4D);
+                    Vec3 velocity = new Vec3(sx * .22D, -.1D, sz * .22D);
+                    BlockPos support = base.offset(-sx, 0, -sz);
+                    BlockPos first = SnapPath.connection(base, feet, velocity, support::equals, pos -> pos);
+                    check(first != null && first.distManhattan(support) == 1 && first.distManhattan(base) == 1,
+                            "one face-connected corner step");
+                    BlockPos alternate = SnapPath.connection(base, feet, velocity, support::equals,
+                            pos -> first.equals(pos) ? null : pos);
+                    check(alternate != null && alternate.distManhattan(support) == 1
+                            && alternate.distManhattan(base) == 1, "other corner when first face is hidden");
+                    for (BlockPos side : List.of(support.offset(-sx, 0, 0), support.offset(0, 0, -sz))) {
+                        var existing = Set.of(side, support.offset(-sx, 0, -sz));
+                        check(support.equals(SnapPath.connection(base, feet, velocity, existing::contains, pos -> pos)),
+                                "use existing corner instead of widening a delayed bridge");
+                    }
+                    check(SnapPath.connection(base, feet, velocity, base.offset(sx, 0, sz)::equals, pos -> pos) == null,
+                            "no unrelated side support");
+                    BlockPos straight = base.offset(-2 * sx, 0, 0);
+                    check(base.offset(-sx, 0, 0).equals(SnapPath.connection(base, feet, new Vec3(sx, 0, 0),
+                            straight::equals, pos -> pos)), "recover skipped cell along jump");
+                    check(SnapPath.connection(base, feet, Vec3.ZERO, straight::equals, pos -> pos) == null,
+                            "stationary jump cannot create a horizontal branch");
+                }
+            }
+        }
     }
 
     private record Block(int x, int drop, int z) {

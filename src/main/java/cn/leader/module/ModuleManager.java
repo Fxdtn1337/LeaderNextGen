@@ -12,6 +12,7 @@ import cn.leader.module.impl.combat.KillAura;
 import cn.leader.module.impl.combat.Velocity;
 import cn.leader.module.impl.misc.Disabler;
 import cn.leader.module.impl.misc.Timer;
+import cn.leader.module.impl.movement.AntiVoid;
 import cn.leader.module.impl.movement.FastWeb;
 import cn.leader.module.impl.movement.NoSlow;
 import cn.leader.module.impl.movement.Scaffold;
@@ -75,6 +76,7 @@ public class ModuleManager implements IMinecraft {
                  new ClientSetting(),
                  new NetEaseMusic(),
                  new ESP(),
+                 new AntiVoid(),
                  new FastWeb(),
                  new Scaffold(),
                  new TargetHUD(),

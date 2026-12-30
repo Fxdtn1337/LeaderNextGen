@@ -57,6 +57,7 @@ public final class Scaffold extends Module {
 
     private static final int NO_BLOCK = -1;
     private static final int OFFHAND = -2;
+    private static final int[] JUMP_YAW_OFFSETS = {0, -45, 45};
 
     private final ModeValue mode = new ModeValue("Mode", "Normal", "Normal", "Telly", "Snap");
 
@@ -149,6 +150,10 @@ public final class Scaffold extends Module {
     private BlockPos snapDelayTarget;
     private int nextPlaceDelay;
     private int lastPlaceTick = Integer.MIN_VALUE;
+    private boolean snapJump;
+    private boolean steppedUp;
+    private boolean snapReady;
+    private int jumpSlot = NO_BLOCK;
 
     private record SnapPlacement(BlockPos support, Direction face, float[] rotation) {}
 
@@ -213,6 +218,10 @@ public final class Scaffold extends Module {
         this.snapDelayTarget = null;
         this.nextPlaceDelay = samplePlaceDelay();
         this.lastPlaceTick = Integer.MIN_VALUE;
+        this.snapJump = false;
+        this.steppedUp = false;
+        this.snapReady = false;
+        this.jumpSlot = NO_BLOCK;
         if (mc.player != null) {
             this.yLevel = ScaffoldAim.below(mc.player.getY(), mc.player.onGround());
             this.surfaceY = mc.player.onGround() ? mc.player.getY() : this.yLevel + 1D;
@@ -221,16 +230,28 @@ public final class Scaffold extends Module {
         this.placeTimer.reset();
     }
 
+    void antiVoidRollback() {
+        endClutch(false);
+        clearPlacement();
+        rotation = null;
+        snapRescuePending = false;
+        instance.getRotationManager().clearRequest(this);
+    }
+
     private void clearPlacement() {
         this.blockPos = null;
         this.direction = null;
         this.emergencyPlacement = false;
         this.snapDelay = 0;
         this.snapDelayTarget = null;
+        this.snapJump = false;
+        this.steppedUp = false;
+        this.jumpSlot = NO_BLOCK;
     }
 
     @EventTarget
     public void onUpdate(UpdateEvent event) {
+        this.snapReady = false;
         if (mc.player == null || mc.level == null || mc.gameMode == null) {
             endClutch(false);
             clearPlacement();
@@ -247,9 +268,8 @@ public final class Scaffold extends Module {
             this.activeMode = this.mode.getValue();
         }
 
-        // Freeze the mode through search, rotation and EarlyPlace, including the
-        // falling half of each jump. Do not change the configured bridge mode.
-        this.tellyUpActive = !this.mode.is("Telly") && this.tellyUp.getValue() && jumpKeyDown()
+        // Snap handles its own upward step without entering Telly's wider search.
+        this.tellyUpActive = this.mode.is("Normal") && this.tellyUp.getValue() && jumpKeyDown()
                 && (mc.options.keyUp.isDown() != mc.options.keyDown.isDown()
                 || mc.options.keyLeft.isDown() != mc.options.keyRight.isDown());
         if (this.snapModeActive != snapActive()) {
@@ -260,6 +280,8 @@ public final class Scaffold extends Module {
         }
         if (mc.player.onGround()) {
             this.snapRescuePending = false;
+            this.snapJump = snapActive() && jumpKeyDown();
+            this.steppedUp = false;
             this.yLevel = ScaffoldAim.below(mc.player.getY(), true);
             this.surfaceY = mc.player.getY();
             this.hasGroundLevel = true;
@@ -273,7 +295,14 @@ public final class Scaffold extends Module {
 
         this.emergencyPlacement = false;
 
+        // Keep the chosen stack through consecutive jumps. Re-evaluate as soon as it runs out.
+        if (!this.snapJump || !this.switchMode.is("Biggest") || this.swapMode.is("None")) {
+            this.jumpSlot = NO_BLOCK;
+        }
         this.blockSlot = findBlockSlot();
+        if (this.snapJump && this.switchMode.is("Biggest") && !this.swapMode.is("None")) {
+            this.jumpSlot = this.blockSlot;
+        }
         if (this.blockSlot == NO_BLOCK) {
             endClutch(true);
             this.blockSlot = NO_BLOCK;
@@ -295,6 +324,14 @@ public final class Scaffold extends Module {
             updateSneak();
         }
 
+        if (snapActive() && this.snapJump && mc.player.onGround()) {
+            endClutch(false);
+            this.blockPos = null;
+            this.direction = null;
+            requestRotation(new float[]{mc.player.getYRot(), mc.player.getXRot()}, 180F);
+            return;
+        }
+
         if (tellyActive()) endClutch(true);
         else updateClutch();
         if (snapActive() && this.clutchPlayer == mc.player) {
@@ -303,7 +340,10 @@ public final class Scaffold extends Module {
             this.blockPos = null;
             this.direction = null;
             this.snapDelay = 0;
-            if (!handleSelfRescue()) instance.getRotationManager().clearRequest(this);
+            if (!handleSelfRescue()) {
+                endClutch(true);
+                instance.getRotationManager().clearRequest(this);
+            }
             return;
         }
         getBlockInfo();
@@ -422,7 +462,8 @@ public final class Scaffold extends Module {
         BlockPos base = mc.player.blockPosition().below();
         // An ordinary jump over the bridge is not a rescue. Do not replace a planned
         // placement with a neighbouring one or skip Snap's configured delay.
-        if (snap && (grounded || hasTarget || (!falling && !this.snapRescuePending)
+        if (snap && (grounded || hasTarget || this.snapJump && mc.player.getY() >= this.surfaceY - 0.01D
+                || (!falling && !this.snapRescuePending)
                 || hasSupportBelow(2))) return false;
         // Normal bridges already have a target under the feet. An open side
         // or a regular jump is not a reason to search the surrounding cells.
@@ -528,11 +569,30 @@ public final class Scaffold extends Module {
                 this.snapDelay = 0;
             }
             this.snapPitch = this.rotation[1];
+            boolean landing = this.snapJump && !this.emergencyPlacement && landingNeedsBlock(target);
+            if (landing && (this.airRescue.getValue() || this.selfRescue.getValue())) {
+                this.emergencyPlacement = true;
+            }
+            if (this.snapJump && !this.emergencyPlacement && !landing) {
+                BlockHitResult previous = raycast(RotationManager.serverRotations);
+                if (previous == null || !previous.getBlockPos().equals(this.blockPos)) {
+                    prepareJumpAim(this.blockPos);
+                    return;
+                }
+            }
+            this.snapReady = true;
             requestRotation(this.rotation, 180F);
             return;
         }
         this.snapDelay = 0;
         this.snapDelayTarget = null;
+        if (this.snapJump && this.hasGroundLevel && mc.player.getY() >= this.surfaceY) {
+            BlockPos base = BlockPos.containing(mc.player.getX(), getYLevel(), mc.player.getZ());
+            if (!mc.level.getBlockState(base).canBeReplaced()) {
+                prepareJumpAim(base);
+                return;
+            }
+        }
         // Only replace the idle return. Target acquisition and sprint scoring stay unchanged.
         if (this.holdDiagonal.getValue() && this.rotation != null) {
             Vec3 input = predictMovement();
@@ -547,10 +607,37 @@ public final class Scaffold extends Module {
         requestRotation(new float[]{yaw, this.snapPitch}, this.rotationSpeed.getValue());
     }
 
+    private boolean landingNeedsBlock(BlockPos target) {
+        Vec3 velocity = mc.player.getDeltaMovement();
+        if (velocity.y >= 0D) return false;
+        AABB feet = mc.player.getBoundingBox();
+        double top = target.getY() + 1D;
+        for (int tick = 0; tick < 2; tick++) {
+            feet = feet.move(velocity);
+            if (feet.minY <= top) {
+                AABB landing = ScaffoldAim.feet(feet.move(0D, top - feet.minY, 0D), top - 0.55D);
+                return mc.level.noBlockCollision(mc.player, landing);
+            }
+            velocity = new Vec3(velocity.x * 0.91D, (velocity.y - 0.08D) * 0.98D, velocity.z * 0.91D);
+        }
+        return false;
+    }
+
+    private void prepareJumpAim(BlockPos support) {
+        Vec3 eye = mc.player.getEyePosition().add(mc.player.getDeltaMovement());
+        Vec3 center = Vec3.atCenterOf(support);
+        float[] aim = PlaceInfo.rotationTo(eye, center);
+        float aligned = mc.player.getYRot() + snap45(Mth.wrapDegrees(aim[0] - mc.player.getYRot()));
+        Vec3 projected = eye.add(Vec3.directionFromRotation(aim[1], aligned).scale(mc.player.blockInteractionRange()));
+        if (new AABB(support).clip(eye, projected).isPresent()) aim[0] = aligned;
+        requestRotation(ScaffoldAim.quantize(RotationManager.currentRotations, aim, mc.options.sensitivity().get()), 180F);
+    }
+
     @EventTarget
     public void onEarlyPlace(EarlyPlaceEvent event) {
         if (mc.player == null || mc.level == null || mc.gameMode == null || this.blockPos == null) return;
         if (this.lastPlaceTick == mc.player.tickCount || event.isPlaced()) return;
+        if (snapActive() && !this.snapReady) return;
         if (!instance.getRotationManager().isActiveFor(this)) return;
         if (!this.emergencyPlacement && tellyActive() && this.airTicks <= this.tellyTicks.getValue().intValue()) return;
         if (!this.emergencyPlacement && snapActive() && this.snapDelay < this.snapPlaceDelay.getValue().intValue()) {
@@ -558,6 +645,9 @@ public final class Scaffold extends Module {
             return;
         }
         if (place(new float[]{event.getYaw(), event.getPitch()})) {
+            if (snapActive() && this.snapJump && this.blockPos.relative(this.direction).getY() > this.yLevel) {
+                this.steppedUp = true;
+            }
             event.markPlaced();
             if (this.clutchPlayer != null) {
                 if (snapActive()) {
@@ -661,13 +751,14 @@ public final class Scaffold extends Module {
         if (snapActive()) {
             float[] reference = RotationManager.currentRotations;
             var search = new SnapSearch(eye, reference, raycast(reference), snapHand(), snapStack(), false);
-            SnapPlacement placement = findSnapPlacement(base, search);
-            if (placement == null && this.hasGroundLevel && !mc.player.onGround() && !this.keepY.getValue()
-                    && baseY == this.yLevel + 1 && mc.level.getBlockState(base).canBeReplaced()
-                    && mc.level.getBlockState(base.below()).canBeReplaced()) {
-                // At the apex of a jump the previous bridge is one level below the normal search.
-                placement = findSnapPlacement(base.below(), search);
+            SnapPlacement placement = null;
+            if (this.snapJump && !this.steppedUp && !this.keepY.getValue() && jumpKeyDown()
+                    && (this.tellyUp.getValue() || !walking() && !moving())
+                    && mc.player.getY() >= this.surfaceY + 1D && mc.player.getDeltaMovement().y >= 0D
+                    && !mc.level.getBlockState(base).canBeReplaced()) {
+                placement = checkSnapBlock(base.above(), search, null);
             }
+            if (placement == null) placement = findSnapPlacement(base, search);
             if (placement != null) {
                 this.blockPos = placement.support();
                 this.direction = placement.face();
@@ -838,6 +929,7 @@ public final class Scaffold extends Module {
             SnapPlacement underfoot = checkSnapBlock(base, search, null);
             if (underfoot != null) return underfoot;
             if (!search.rescue()) {
+                if (this.snapJump) return findJumpConnection(base, search);
                 AABB feet = mc.player.getBoundingBox();
                 return SnapPath.besideFeet(mc.player.getX(), mc.player.getZ(),
                         feet.getXsize() * 0.5D, feet.getZsize() * 0.5D,
@@ -878,6 +970,14 @@ public final class Scaffold extends Module {
         if (!mc.level.getBlockState(first).canBeReplaced() || !mc.level.getBlockState(other).canBeReplaced()) return null;
         SnapPlacement step = checkSnapBlock(first, search, null);
         return step != null ? step : checkSnapBlock(other, search, null);
+    }
+
+    private SnapPlacement findJumpConnection(BlockPos base, SnapSearch search) {
+        Vec3 motion = mc.player.getDeltaMovement();
+        if (motion.horizontalDistanceSqr() < 1.0E-6D) return null;
+        return SnapPath.connection(base, mc.player.position(), motion,
+                pos -> !mc.level.getBlockState(pos).canBeReplaced(),
+                pos -> checkSnapBlock(pos, search, null));
     }
 
     private SnapPlacement findClutchPlacement(BlockPos base, SnapSearch search) {
@@ -948,6 +1048,10 @@ public final class Scaffold extends Module {
 
     private float[] findSnapRotation(BlockPos target, BlockPos support, Direction face, BlockState state,
                                      SnapSearch search) {
+        if (this.snapJump && !search.rescue() && state.isCollisionShapeFullBlock(mc.level, support)) {
+            float[] aligned = jumpFaceRotation(target, support, face, search);
+            if (aligned != null) return aligned;
+        }
         float[] best = hitsFace(search.referenceHit(), support, face)
                 && canPlaceSnap(search.referenceHit(), target, search.hand(), search.stack())
                 ? search.reference() : null;
@@ -982,6 +1086,35 @@ public final class Scaffold extends Module {
             }
         }
         return best;
+    }
+
+    private float[] jumpFaceRotation(BlockPos target, BlockPos support, Direction face, SnapSearch search) {
+        Vec3 eye = search.eye();
+        Vec3 center = getFaceCenter(support, face);
+        Vec3 normal = face.getUnitVec3();
+        double distance = eye.subtract(center).dot(normal);
+        if (distance <= 0D) return null;
+        float camera = mc.player.getYRot();
+        float direct = PlaceInfo.rotationTo(eye, center)[0];
+        float nearest = camera + snap45(Mth.wrapDegrees(direct - camera));
+        for (int offset : JUMP_YAW_OFFSETS) {
+            float yaw = nearest + offset;
+            Vec3 horizontal = Vec3.directionFromRotation(0F, yaw);
+            double run;
+            if (face.getAxis().isVertical()) {
+                run = Math.max(0D, center.subtract(eye).dot(horizontal));
+            } else {
+                double forward = -horizontal.dot(normal);
+                if (forward < 1.0E-4D) continue;
+                run = distance / forward;
+            }
+            Vec3 intersection = eye.add(horizontal.scale(run));
+            if (Math.abs(intersection.x - center.x) > 0.5D || Math.abs(intersection.z - center.z) > 0.5D) continue;
+            float pitch = (float) Math.toDegrees(Math.atan2(eye.y - center.y, run));
+            float[] result = matchingSnapRotation(new float[]{yaw, pitch}, target, support, face, search);
+            if (result != null) return result;
+        }
+        return null;
     }
 
     private boolean canPlaceSnap(BlockHitResult hit, BlockPos target, InteractionHand hand, ItemStack stack) {
@@ -1178,6 +1311,10 @@ public final class Scaffold extends Module {
     private int getYLevel() {
         int current = ScaffoldAim.below(mc.player.getY(), mc.player.onGround());
 
+        if (snapActive() && this.snapJump && this.hasGroundLevel && mc.player.getY() >= this.surfaceY - 0.01D) {
+            return this.steppedUp ? this.yLevel + 1 : this.yLevel;
+        }
+
         if (this.keepY.getValue() && this.hasGroundLevel && !this.tellyUpActive) {
             if (Math.abs(this.yLevel - current) <= 1.25D) {
                 return this.yLevel;
@@ -1249,6 +1386,9 @@ public final class Scaffold extends Module {
             return OFFHAND;
         }
 
+        if (this.jumpSlot >= 0 && usableBlock(mc.player.getInventory().getItem(this.jumpSlot))) {
+            return this.jumpSlot;
+        }
         return bestBlockSlot();
     }
 
@@ -1456,7 +1596,7 @@ public final class Scaffold extends Module {
     }
 
     private boolean showTellySettings() {
-        return this.mode.is("Telly") || this.tellyUp.getValue();
+        return this.mode.is("Telly") || this.mode.is("Normal") && this.tellyUp.getValue();
     }
 
     private boolean tellyActive() {

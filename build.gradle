@@ -94,52 +94,6 @@ fabricApi.configureTests {
     clearRunDirectory = false
 }
 
-// Standalone gameplay checks that do not launch Minecraft.
-sourceSets {
-    snapCheck {
-        java.srcDir 'src/backtrackCheck/java'
-        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
-        runtimeClasspath += sourceSets.main.runtimeClasspath
-    }
-}
-
-def snapPathCheck = tasks.register('snapPathCheck', JavaExec) {
-    group = 'verification'
-    classpath = sourceSets.snapCheck.runtimeClasspath
-    mainClass = 'cn.leader.module.impl.movement.SnapPathCheck'
-}
-def sprintRecoveryCheck = tasks.register('sprintRecoveryCheck', JavaExec) {
-    group = 'verification'
-    classpath = sourceSets.snapCheck.runtimeClasspath
-    mainClass = 'cn.leader.module.impl.combat.SprintRecoveryCheck'
-}
-def guardCycleCheck = tasks.register('guardCycleCheck', JavaExec) {
-    group = 'verification'
-    classpath = sourceSets.snapCheck.runtimeClasspath
-    mainClass = 'cn.leader.module.impl.combat.GuardCycleCheck'
-}
-def projectileCheck = tasks.register('projectileCheck', JavaExec) {
-    group = 'verification'
-    classpath = sourceSets.snapCheck.runtimeClasspath
-    mainClass = 'cn.leader.module.impl.combat.ProjectileCheck'
-}
-def issueCheck = tasks.register('issueCheck', JavaExec) {
-    group = 'verification'
-    classpath = sourceSets.snapCheck.runtimeClasspath
-    mainClass = 'cn.leader.module.impl.combat.IssueCheck'
-}
-def configCompatibilityCheck = tasks.register('configCompatibilityCheck', JavaExec) {
-    group = 'verification'
-    classpath = sourceSets.snapCheck.runtimeClasspath
-    mainClass = 'cn.leader.config.impl.ConfigCompatibilityCheck'
-}
-def backtrackCheck = tasks.register('backtrackCheck', JavaExec) {
-    group = 'verification'
-    classpath = sourceSets.snapCheck.runtimeClasspath
-    mainClass = 'cn.leader.module.impl.combat.BacktrackCheck'
-}
-tasks.named('check') { dependsOn snapPathCheck, sprintRecoveryCheck, guardCycleCheck, projectileCheck, issueCheck, configCompatibilityCheck, backtrackCheck }
-
 jar {
     from("LICENSE") {
         rename { "${it}_${project.archives_base_name}" }

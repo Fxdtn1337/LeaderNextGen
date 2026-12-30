@@ -33,3 +33,5 @@ docs
 /src/auraTest/
 /src/prediction2Test
 /gradle/prediction2-validation.init.gradle
+/gradle/scaffold-grim-validation.init.gradle
+/src/scaffoldTest/

@@ -9,6 +9,10 @@
   "client": [
     "MixinAbstractContainerScreen",
     "MixinBiome",
+    "MixinBlockPrediction",
+    "MixinQueuedPacket",
+    "accessor.ClientInputAccessor",
+    "accessor.PredictionStateAccessor",
     "MixinBacktrackPackets",
     "MixinCamera",
     "MixinCameraTeleport",

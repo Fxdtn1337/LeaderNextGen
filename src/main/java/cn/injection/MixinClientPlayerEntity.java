@@ -4,7 +4,9 @@ import cn.leader.Client;
 import cn.leader.event.impl.*;
 import cn.leader.manager.RotationManager;
 import cn.leader.module.impl.combat.KillAura;
+import cn.leader.module.impl.movement.AntiVoid;
 import cn.leader.module.impl.movement.NoSlow;
+import net.minecraft.world.entity.player.Input;
 import cn.leader.util.IMinecraft;
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.mojang.authlib.GameProfile;
@@ -29,7 +31,35 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(LocalPlayer.class)
-public abstract class MixinClientPlayerEntity extends AbstractClientPlayer implements IMinecraft {
+public abstract class MixinClientPlayerEntity extends AbstractClientPlayer implements IMinecraft, AntiVoid.MovementSync {
+    @Shadow private boolean wasSprinting;
+    @Shadow private Input lastSentInput;
+
+    @Override
+    public AntiVoid.SentMovement leader$movement() {
+        return new AntiVoid.SentMovement(new Vec3(xLast, yLast, zLast), yRotLast, xRotLast,
+                lastOnGround, lastHorizontalCollision, wasSprinting, lastSentInput);
+    }
+
+    @Override
+    public void leader$restore(AntiVoid.SentMovement state) {
+        xLast = state.position().x;
+        yLast = state.position().y;
+        zLast = state.position().z;
+        yRotLast = state.yaw();
+        xRotLast = state.pitch();
+        lastOnGround = state.ground();
+        lastHorizontalCollision = state.collision();
+        wasSprinting = state.sprint();
+        lastSentInput = state.input();
+        positionReminder = 20;
+    }
+
+    @Inject(method = "closeContainer", at = @At("HEAD"))
+    private void leader$finishAntiVoid(CallbackInfo ci) {
+        AntiVoid.finishBeforeClose();
+    }
+
 
     @Shadow
     public ClientInput input;

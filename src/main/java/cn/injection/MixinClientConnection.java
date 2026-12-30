@@ -1,6 +1,7 @@
 package cn.injection;
 
 import cn.leader.event.impl.PacketEvent;
+import cn.leader.module.impl.movement.AntiVoid;
 import cn.leader.util.IMinecraft;
 import cn.leader.util.network.IncomingPacketGate;
 import cn.leader.util.network.GuardBlink;
@@ -36,14 +37,19 @@ public abstract class MixinClientConnection implements IMinecraft {
         // The integrated server also uses Connection.send. Only dispatch outbound
         // events from the current client session, never the server's replies.
         if (mc.player == null || mc.level == null || mc.player.connection.getConnection() != (Object) this) return;
-        if (PacketUtil.getPackets().remove(packet)) return;
-
-        PacketEvent event = new PacketEvent(packet, PacketEvent.Type.Send);
-        instance.getEventManager().call(event);
-
-        if (event.isCancelled()) {
+        boolean bypass = PacketUtil.getPackets().remove(packet);
+        if (!bypass) {
+            PacketEvent event = new PacketEvent(packet, PacketEvent.Type.Send);
+            instance.getEventManager().call(event);
+            if (event.isCancelled()) {
+                AntiVoid.cancelled(packet);
+                ci.cancel();
+                return;
+            }
+        }
+        if (AntiVoid.holding(this) && AntiVoid.outgoing(packet, () -> sendPacket(packet, listener, false))) {
             ci.cancel();
-        } else if (GuardBlink.holding(this) && GuardBlink.enqueue(packet, () -> sendPacket(packet, listener, false))) {
+        } else if (!bypass && GuardBlink.holding(this) && GuardBlink.enqueue(packet, () -> sendPacket(packet, listener, false))) {
             // Events and tick boundaries have already been delivered exactly once.
             ci.cancel();
         }

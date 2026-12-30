@@ -67,6 +67,12 @@ public class RotationManager implements IMinecraft {
         return sentYaw;
     }
 
+    public static void restoreSentRotation(float yaw, float pitch) {
+        sentYaw = yaw;
+        sentYawReady = true;
+        serverRotations = new float[]{yaw, pitch};
+    }
+
     public static void resetSentYaw() {
         sentYaw = 0.0F;
         sentYawReady = false;

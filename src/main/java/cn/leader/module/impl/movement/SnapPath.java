@@ -5,6 +5,8 @@ import net.minecraft.core.Direction;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.function.DoublePredicate;
+import java.util.function.Function;
+import java.util.function.Predicate;
 
 /** The cells crossed by the player's center, relative to the current block. */
 record SnapPath(int x, int z, int firstX, int firstZ) {
@@ -33,6 +35,42 @@ record SnapPath(int x, int z, int firstX, int firstZ) {
 
     boolean diagonal() {
         return x != 0 && z != 0;
+    }
+
+    // Trace back along the actual jump, filling only the first gap after a real support.
+    static <T> T connection(BlockPos base, Vec3 feet, Vec3 motion, Predicate<BlockPos> solid,
+                            Function<BlockPos, T> place) {
+        double speed = motion.horizontalDistance();
+        if (speed < 1.0E-4D) return null;
+        double dx = -motion.x / speed, dz = -motion.z / speed;
+        int sx = (int) Math.signum(dx), sz = (int) Math.signum(dz);
+        double tx = sx == 0 ? Double.POSITIVE_INFINITY
+                : (base.getX() + (sx > 0 ? 1 : 0) - feet.x) / dx;
+        double tz = sz == 0 ? Double.POSITIVE_INFINITY
+                : (base.getZ() + (sz > 0 ? 1 : 0) - feet.z) / dz;
+        BlockPos next = base;
+        for (int i = 0; i < 4 && Math.min(tx, tz) <= 2.5D; i++) {
+            if (tx < tz) {
+                next = next.offset(sx, 0, 0);
+                tx += 1D / Math.abs(dx);
+            } else {
+                next = next.offset(0, 0, sz);
+                tz += 1D / Math.abs(dz);
+            }
+            if (solid.test(next)) return null;
+            // At a corner the existing step may be on either side of the traced line.
+            boolean fromX = sx != 0 && solid.test(next.offset(sx, 0, 0));
+            boolean fromZ = sz != 0 && solid.test(next.offset(0, 0, sz));
+            if (!fromX && !fromZ) continue;
+            T result = place.apply(next);
+            if (result != null) return result;
+            if (i == 0 && sx != 0 && sz != 0 && solid.test(base.offset(sx, 0, sz))) {
+                BlockPos alternate = next.getX() == base.getX() ? base.offset(sx, 0, 0) : base.offset(0, 0, sz);
+                if (!solid.test(alternate)) return place.apply(alternate);
+            }
+            return null;
+        }
+        return null;
     }
 
     // Keep the normal coordinate on the face. Reuse the last pitch as far as

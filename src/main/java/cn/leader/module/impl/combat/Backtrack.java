@@ -4,6 +4,7 @@ import cn.leader.event.base.annotation.EventPriority;
 import cn.leader.event.base.annotation.EventTarget;
 import cn.leader.event.impl.Render3DEvent;
 import cn.leader.event.impl.TickEvent;
+import cn.leader.event.impl.UpdateEvent;
 import cn.leader.event.impl.WorldEvent;
 import cn.leader.module.Category;
 import cn.leader.module.Module;
@@ -56,6 +57,7 @@ public final class Backtrack extends Module {
     private ClientPacketListener listener;
     private BacktrackWindow<Packet<?>> window;
     private boolean replaying;
+    private boolean delayedPosition;
     private long nextStart;
 
     public Backtrack() {
@@ -88,7 +90,8 @@ public final class Backtrack extends Module {
             stop(sameSession());
             return;
         }
-        if (target != null && (!sameSession() || !valid(target))) stop(sameSession());
+        // Correct a reversed position before validity checks discard its tracking state.
+        maintain();
         Player selected = selectTarget();
         if (selected != target) {
             stop(sameSession());
@@ -99,12 +102,19 @@ public final class Backtrack extends Module {
                 window = new BacktrackWindow<>(target.getPositionCodec().getBase(), serverPosition(target));
             }
         }
-        maintain();
     }
 
     @EventTarget
     public void onRender(Render3DEvent event) {
         // Deadlines are serviced every frame too, avoiding tick-quantized delays at low TPS.
+        maintain();
+    }
+
+    @EventTarget
+    @EventPriority(-100)
+    public void onUpdate(UpdateEvent event) {
+        // Local movement can reverse the distance advantage without another enemy packet.
+        // Service that change before KillAura chooses a target or aims at its delayed box.
         maintain();
     }
 
@@ -155,7 +165,7 @@ public final class Backtrack extends Module {
         boolean relative = packet instanceof ClientboundMoveEntityPacket move && move.getEntity(level) == target;
         boolean absolute = packet instanceof ClientboundEntityPositionSyncPacket sync && sync.id() == target.getId();
         if (!relative && !absolute) return false;
-        if (!ready() || !valid(target)) {
+        if (!ready()) {
             stop(true);
             return false;
         }
@@ -178,6 +188,18 @@ public final class Backtrack extends Module {
         double visibleDistance = BacktrackWindow.distance(eye, clientBox);
         double oldDistance = BacktrackWindow.distance(eye, BacktrackWindow.boxAt(clientBox, target.position(), previous));
         double realDistance = BacktrackWindow.distance(eye, realBox());
+        if (delayedPosition && shouldCatchUp(visibleDistance, oldDistance, realDistance)) {
+            // Replay the current approach too, then cancel the interpolation left by replay.
+            // Passing it to vanilla afterwards would start another three-tick interpolation.
+            flush();
+            replay(packet);
+            catchUp();
+            return true;
+        }
+        if (!valid(target)) {
+            stop(true);
+            return false;
+        }
         boolean holding = !window.isEmpty();
         long now = System.nanoTime();
         boolean useful = server.distanceToSqr(previous) <= 64.0
@@ -206,6 +228,7 @@ public final class Backtrack extends Module {
             flush();
             return false;
         }
+        delayedPosition = true;
         setSuffix(window.size() + " pkts");
         return true;
     }
@@ -216,13 +239,20 @@ public final class Backtrack extends Module {
             discard();
             return;
         }
+        double visible = BacktrackWindow.distance(mc.player.getEyePosition(), target.getBoundingBox());
+        double actual = BacktrackWindow.distance(mc.player.getEyePosition(), realBox());
+        if (delayedPosition && shouldCatchUp(visible, actual, actual)) {
+            flush();
+            catchUp();
+        }
         if (!ready() || !valid(target)) {
             stop(true);
             return;
         }
-        if (window.isEmpty()) return;
-        double visible = BacktrackWindow.distance(mc.player.getEyePosition(), target.getBoundingBox());
-        double actual = BacktrackWindow.distance(mc.player.getEyePosition(), realBox());
+        if (window.isEmpty()) {
+            if (!target.isInterpolating()) delayedPosition = false;
+            return;
+        }
         if (!BacktrackWindow.useful(visible, actual, actual, distanceMin.getValue(), distanceMax.getValue(),
                 mc.player.entityInteractionRange(), true)) {
             flush();
@@ -282,6 +312,25 @@ public final class Backtrack extends Module {
         return BacktrackWindow.boxAt(target.getBoundingBox(), target.position(), window.position());
     }
 
+    private boolean shouldCatchUp(double visible, double previous, double server) {
+        Vec3 observer = mc.player.position();
+        return BacktrackWindow.shouldCatchUp(visible, previous, server,
+                observer.distanceToSqr(target.position()), observer.distanceToSqr(window.position()));
+    }
+
+    private void catchUp() {
+        if (!sameSession() || target == null || window == null) return;
+        var interpolation = target.getInterpolation();
+        boolean active = interpolation != null && interpolation.hasActiveInterpolation();
+        float yaw = active ? interpolation.yRot() : target.getYRot();
+        float pitch = active ? interpolation.xRot() : target.getXRot();
+        if (interpolation != null) interpolation.cancel();
+        // snapTo resets render history and the AABB, but preserves vanilla's packet codec.
+        target.snapTo(window.position(), yaw, pitch);
+        delayedPosition = false;
+        finishWindow();
+    }
+
     private static Vec3 serverPosition(Player player) {
         var interpolation = player.getInterpolation();
         return interpolation != null && interpolation.hasActiveInterpolation()
@@ -322,6 +371,7 @@ public final class Backtrack extends Module {
         level = null;
         listener = null;
         window = null;
+        delayedPosition = false;
         setSuffix("");
     }
 

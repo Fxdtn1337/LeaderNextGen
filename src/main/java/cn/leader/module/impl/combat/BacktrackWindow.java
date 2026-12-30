@@ -94,7 +94,15 @@ final class BacktrackWindow<T> {
         double low = Math.min(min, max), high = Math.max(min, max);
         return Double.isFinite(server) && server >= low && server <= high
                 && visible <= reach && server > visible + 0.03
-                && (holding ? server >= previous - 0.03 : server > previous + 0.003);
+                && (holding ? server + 1.0E-7 >= previous : server > previous + 0.003);
+    }
+
+    static boolean shouldCatchUp(double visible, double previous, double server,
+                                 double visiblePositionSq, double serverPositionSq) {
+        // Use hitbox reach and ordinary player-position distance. Either reversing is enough
+        // to prefer the latest server position; do not tolerate centimetres of approach.
+        return server + 1.0E-7 < visible || server + 1.0E-7 < previous
+                || serverPositionSq + 1.0E-7 < visiblePositionSq;
     }
 
     static long delayNanos(double milliseconds, double advantage, boolean adaptive) {
